@@ -9,6 +9,7 @@ import sys
 
 from kloppy.exceptions import KloppyError
 
+from .events import load_events, summary as event_summary
 from .export import render_video
 from .importers import import_open_data
 from .renderer import RenderOptions
@@ -54,6 +55,8 @@ def _parser():
     for command in ("view", "stats", "render"):
         p = sub.add_parser(command)
         p.add_argument("folder", type=Path)
+        if command == "stats":
+            p.add_argument("--events", type=Path, help="CSV of coded rugby events")
         if command in ("view", "render"):
             p.add_argument("--control", action="store_true")
             p.add_argument("--lines", action="store_true")
@@ -230,6 +233,10 @@ def main(argv: list[str] | None = None) -> int:
                 )
             elif args.command == "stats":
                 result = summary(clip)
+                if args.events is not None:
+                    if clip.meta.sport != "rugby":
+                        raise ValueError("--events applies to rugby clips only")
+                    result["events"] = event_summary(clip, load_events(args.events))
                 print(json.dumps(result, indent=2, allow_nan=False))
                 source = result["attack_directions"]["source"]
                 print(

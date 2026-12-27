@@ -62,9 +62,26 @@ For a rugby clip, `stats` adds a `rugby` block per team:
 
 The choice of 22-entry difference, metres by ruck location, gain line, ruck
 speed and pass depth follows [Sam Larner's analysis](https://samlarner.substack.com/).
-His other key measures (points and positive outcomes per 22 entry, dominant
-carries, defenders beaten, clean breaks, lineout success) need event data that
-positions do not contain, so they are not estimated.
+His other key measures need events that positions do not contain. Code them by
+hand and pass `stats CLIP --events events.csv`:
+
+```csv
+t,team,type
+4.0,home,dominant_carry
+6.5,home,penalty_won
+41.0,home,penalty_goal
+```
+
+`t` is seconds from the start of the clip and `team` is the team doing the thing.
+Types are `try`, `penalty_try`, `conversion`, `penalty_goal`, `drop_goal`,
+`entry_22`, `penalty_won`, `carry`, `dominant_carry`, `clean_break`,
+`defender_beaten`, `lineout_won` and `lineout_lost`. The `events` block then gives
+points, tries and positive outcomes (a try or a penalty won) per 22 entry,
+dominant carry rate, clean breaks, defenders beaten and lineout success. Entries
+come from the ball track unless the file has `entry_22` rows, which replace it.
+Code `carry` for ordinary carries only; dominant ones are added to the total.
+Points count for an entry up to ten seconds after the ball leaves the 22, and a
+kick at goal counts for the entry that earned it.
 
 These are inferences from positions, not official counts. A ruck is a ball that
 rests within a metre for at least a second with both teams around it, so scrums

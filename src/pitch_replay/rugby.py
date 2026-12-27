@@ -221,25 +221,42 @@ def cumulative_territory(clip: Clip) -> np.ndarray | None:
     )
 
 
-def cumulative_entries_22(clip: Clip) -> np.ndarray | None:
-    """Running count of the ball crossing into the 22 each team attacks.
+def visits_22(clip: Clip) -> list[tuple[str, int, int | None]] | None:
+    """(team, first frame, exit frame) each time the ball enters that team's target 22.
 
     The ball must come back out by a metre before another entry counts, so
     jitter on the line adds nothing. A clip that starts inside adds no entry.
+    The exit is None when the ball is never seen leaving.
     """
     depths = _depths(clip)
     if depths is None:
         return None
     line = clip.meta.pitch_length / 2 - RUGBY_22
-    events = np.zeros(depths.shape, dtype=np.int64)
-    for i in range(2):
-        outside = False
+    result = []
+    for i, role in enumerate(ROLES):
+        outside, start = False, None
         for f in np.flatnonzero(np.isfinite(depths[:, i])):
             if depths[f, i] >= line:
-                events[f, i] = outside
+                if outside:
+                    start = int(f)
                 outside = False
             elif depths[f, i] < line - 1:
-                outside = True
+                if start is not None:
+                    result.append((role, start, int(f)))
+                outside, start = True, None
+        if start is not None:
+            result.append((role, start, None))
+    return sorted(result, key=lambda visit: visit[1])
+
+
+def cumulative_entries_22(clip: Clip) -> np.ndarray | None:
+    """Running count of 22 entries; columns home, away."""
+    visits = visits_22(clip)
+    if visits is None:
+        return None
+    events = np.zeros((clip.meta.n_frames, 2), dtype=np.int64)
+    for role, start, _ in visits:
+        events[start, ROLES.index(role)] = 1
     return events.cumsum(axis=0)
 
 

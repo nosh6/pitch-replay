@@ -4,7 +4,7 @@
 - An automatic pitch model with cleared code, weights and training-data rights.
 - Rugby and football fine-tuned Apache-2.0 detector weights with better small-ball recall.
 - Better identity continuity and optional jersey numbers.
-- Rugby event input: points per 22 entry, set pieces, dominant carries, line breaks.
+- Coding rugby events from the viewer, rather than in a separate CSV.
 - Rugby sevens and rugby league pitches and team sizes.
 - Validated football events beyond rough ownership-change pass counts.
 - Space control by time-to-reach using player velocity.
