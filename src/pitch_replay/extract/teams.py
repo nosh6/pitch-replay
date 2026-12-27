@@ -58,6 +58,7 @@ def assign_roles(
     positions: pd.DataFrame,
     pitch_length: float = 105.0,
     pitch_width: float = 68.0,
+    sport: str = "football",
 ) -> tuple[pd.DataFrame, dict]:
     defaults = {
         "home_colour": DEFAULT_TEAM_COLOURS["home"],
@@ -144,6 +145,11 @@ def assign_roles(
         cls = classes.get(tid, "person")
         if cls == "referee":
             assigned[tid] = "referee"
+            continue
+        if sport == "rugby":
+            # No goalkeeper: a third kit is an official wherever they stand.
+            if outlier[tid]:
+                assigned[tid] = "referee"
             continue
         if cls == "goalkeeper" or outlier[tid]:
             x = med.loc[tid, "x"]

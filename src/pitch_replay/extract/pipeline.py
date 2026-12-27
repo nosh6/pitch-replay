@@ -1,7 +1,7 @@
 """Extraction orchestration; only the Clip contract crosses into the viewer."""
 
 from collections.abc import Callable
-from dataclasses import dataclass, asdict, is_dataclass
+from dataclasses import dataclass, asdict, is_dataclass, replace
 from hashlib import sha256
 import json
 from pathlib import Path
@@ -10,6 +10,7 @@ import shutil
 import time
 import numpy as np
 import pandas as pd
+from ..sports import DEFAULT_PITCHES, Pitch
 from ..tracking import Clip, MatchMeta, TeamMeta, Segment, FRAME_COLUMNS, save_clip
 from .video import VideoReader
 from .shots import find_segments
@@ -19,7 +20,6 @@ from .calibration import (
     PitchMapper,
     FrameMapping,
     KeyframeFlowMapper,
-    Calibration,
     Keyframe,
 )
 from .homography import CalibrationError, project, visible_polygon
@@ -204,6 +204,7 @@ def run_extract(
             Path(__file__).with_name("auto_pitch.py").read_text(),
             Path(__file__).with_name("homography.py").read_text(),
             Path(__file__).with_name("pitch_model.py").read_text(),
+            Path(__file__).parents[1].joinpath("sports.py").read_text(),
         )
         map_path = cache / f"mappings-{mapping_key}.npz"
 
@@ -248,8 +249,9 @@ def run_extract(
             return result
 
         mappings = stage("pitch mapping", mapping)
-        length = getattr(getattr(mapper, "calibration", None), "pitch_length", 105.0)
-        width = getattr(getattr(mapper, "calibration", None), "pitch_width", 68.0)
+        pitch = _mapper_pitch(mapper)
+        # Everything measured on the ground includes a rugby in-goal.
+        length, width = pitch.playing_length, pitch.width
         view_path = (
             cache
             / f"view-{_key(mapping_key, length, width, Path(__file__).with_name('homography.py').read_text())}.parquet"
@@ -288,8 +290,6 @@ def run_extract(
             if s.usable
             for f in range(s.start_frame, s.end_frame + 1)
         }
-        length = getattr(getattr(mapper, "calibration", None), "pitch_length", 105.0)
-        width = getattr(getattr(mapper, "calibration", None), "pitch_width", 68.0)
 
         def positions():
             rows = []
@@ -356,7 +356,9 @@ def run_extract(
                 right_on="track_id",
                 suffixes=("", "_image"),
             )
-            return assign_roles(colour[["track_id", "L", "a", "b"]], pos, length, width)
+            return assign_roles(
+                colour[["track_id", "L", "a", "b"]], pos, length, width, pitch.sport
+            )
 
         roles, colours = stage("roles", teams)
         # Preserve all finite projections for whole-track off-pitch evidence;
@@ -369,7 +371,9 @@ def run_extract(
         stitched = stage("stitching", lambda: stitch_tracks(pos, roles, fps))
         cleaned = stage("clean-up", lambda: clean_tracks(stitched, fps, segments))
         ball_dets = dets.copy(deep=False)
-        ball_dets.attrs.update(pitch_length=length, pitch_width=width)
+        ball_dets.attrs.update(
+            pitch_length=length, pitch_width=width, sport=pitch.sport
+        )
         ball = stage("ball", lambda: select_ball(ball_dets, mappings, fps))
         role_by_id = roles.set_index("track_id").role.to_dict()
         rows = []
@@ -397,11 +401,13 @@ def run_extract(
             "Broadcast extraction: visible tracks",
             n,
             segments,
-            length,
-            width,
+            pitch.length,
+            pitch.width,
             source_video=str(Path(video).resolve()),
             video_start_s=reader.first / fps,
             home_attacks=config.home_attacks,
+            sport=pitch.sport,
+            in_goal=pitch.in_goal,
         )
         clip = Clip(meta, pd.DataFrame(rows, columns=FRAME_COLUMNS), view=view)
 
@@ -485,6 +491,12 @@ def run_extract(
         return clip
 
 
+def _mapper_pitch(mapper) -> Pitch:
+    """A custom mapper may expose `pitch`; without one it maps a football pitch."""
+    source = getattr(mapper, "calibration", mapper)
+    return getattr(source, "pitch", DEFAULT_PITCHES["football"])
+
+
 def _map_assisted_window(mapper, reader, shots, tracks):
     """Retain bracketing source anchors, and discover cuts outside the output window."""
     c = mapper.calibration
@@ -494,12 +506,9 @@ def _map_assisted_window(mapper, reader, shots, tracks):
     if first == 0 and left == 0 and right == last:
         return mapper.map_frames(reader, shots)
     with VideoReader(reader.path, left / c.fps, (right + 1) / c.fps) as extended:
-        shifted = Calibration(
-            c.video,
-            c.fps,
-            c.pitch_length,
-            c.pitch_width,
-            [
+        shifted = replace(
+            c,
+            keyframes=[
                 Keyframe(k.frame - left, k.points, k.confirmed)
                 for k in c.keyframes
                 if left <= k.frame <= right

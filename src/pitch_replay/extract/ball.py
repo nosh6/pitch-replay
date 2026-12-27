@@ -50,7 +50,12 @@ def select_ball(
         if not points:
             continue
         arr = np.array(points)
-        spots = np.array([[-length / 2 + 11, 0], [0, 0], [length / 2 - 11, 0]])
+        # Rugby paints no spots to mistake for a ball, and its ball often rests.
+        spots = (
+            np.empty((0, 2))
+            if dets.attrs.get("sport") == "rugby"
+            else np.array([[-length / 2 + 11, 0], [0, 0], [length / 2 - 11, 0]])
+        )
         stationary = np.zeros(len(arr), bool)
         for i, p in enumerate(arr):
             dt = np.abs(arr[:, 0] - p[0]) / fps
@@ -64,7 +69,7 @@ def select_ball(
             )
         keep = np.ones(len(arr), bool)
         for i, p in enumerate(arr):
-            if np.linalg.norm(spots - p[1:3], axis=1).min() > 1.0:
+            if not (np.linalg.norm(spots - p[1:3], axis=1) <= 1.0).any():
                 continue
             dt = np.abs(arr[:, 0] - p[0]) / fps
             dist = np.linalg.norm(arr[:, 1:3] - p[1:3], axis=1)

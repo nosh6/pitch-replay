@@ -1,12 +1,12 @@
 # pitch-replay
 
-An interactive football replay from tracking data: moving dots on an
-anti-aliased pitch, possession and pass counts, trails, heatmaps, team shape,
-and speed and distance per track. The same renderer feeds the window and
+An interactive rugby union replay from tracking data: moving dots on an
+anti-aliased pitch, possession, territory and 22 entries, pass counts, trails, heatmaps, team shape,
+and speed and distance per track. Football clips are still supported. The same renderer feeds the window and
 1080p MP4 export. No GPU, trained model or footage is needed to see a replay.
 For any questions email me at: henrysujar@gmail.com
 
-![Replay of the offline demo with space control, defensive lines and speed labels](docs/images/demo.png)
+![Rugby demo with space control, defensive lines and speed labels](docs/images/demo.png)
 
 ## Five-minute quick start
 
@@ -20,13 +20,14 @@ uv pip install -e ".[dev]"
 uv run --no-editable pitch-replay demo
 ```
 
-The demo fetches ten seconds of open Metrica tracking data; if unavailable,
-it uses a deterministic synthetic clip. Use `demo --offline` to skip the
-network entirely. The clip is saved to `build/demo`. Python 3.11+ is supported;
+The demo replays ten scripted seconds of fifteen-a-side rugby and needs no
+network. `demo --sport football` fetches ten seconds of open Metrica football
+data instead; if unavailable, it uses a deterministic synthetic clip, as does
+`demo --sport football --offline`. The clip is saved to `build/demo`. Python 3.11+ is supported;
 3.12 is the tested development environment. Downloads and converted clips are
 cached in `~/.cache/pitch-replay` by default. Set `PITCH_REPLAY_CACHE` to an
 absolute directory to override it. The cache works from any working directory;
-no third-party data or footage is bundled. The offline demo scripts transfers
+no third-party data or footage is bundled. The football offline demo scripts transfers
 between three players on each team so possession and pass counts change.
 
 SkillCorner's open feed includes extrapolated positions. kloppy 3.19 drops
@@ -36,6 +37,42 @@ download. When kloppy supplies the flags, restoration is skipped. Direct `clip_f
 with SkillCorner datasets must preserve player `other_data["is_detected"]`
 and frame `other_data["ball_is_detected"]`; datasets without that visibility
 provenance are rejected rather than treated as measured.
+
+## Rugby
+
+`demo`, `calibrate` and `extract` default to rugby; pass `--sport football` for
+football. The pitch follows World Rugby Law 1: 100 × 70 m with 10 m in-goals,
+drawn with 22 m, 10 m, 5 m and 15 m lines and posts. Fields vary, so
+`calibrate` accepts `--pitch-length`, `--pitch-width` and `--in-goal`.
+`import` still reads football only: no open rugby feed with pitch coordinates
+is wired in.
+
+For a rugby clip, `stats` adds a `rugby` block per team:
+
+| Key | Meaning |
+| --- | --- |
+| `entries_22`, `entries_22_difference` | Ball crossing into the opposition 22, and entries made minus entries conceded |
+| `territory_share` | Share of ball frames in the opposition half |
+| `phases`, `metres_per_phase`, `gain_line_rate` | Ruck to next ruck with the ball kept: ground gained, and how often it is positive |
+| `metres_per_phase_by_ruck_zone`, `next_ruck_same_zone_rate` | The same gain by where the phase started, and how often play stays in that zone |
+| `rucks_won`, `mean_ruck_seconds`, `fast_ruck_share` | Rucks played from, time the ball rests there, share under three seconds |
+| `carries`, `metres_carried` | Spells with the ball that advance at least one metre |
+| `mean_pass_depth_m` | How far behind the passer the ball is received |
+| `kicks`, `kicks_retained`, `turnovers_conceded` | Changes of holder over 15 m forward; other changes of team |
+
+The choice of 22-entry difference, metres by ruck location, gain line, ruck
+speed and pass depth follows [Sam Larner's analysis](https://samlarner.substack.com/).
+His other key measures (points and positive outcomes per 22 entry, dominant
+carries, defenders beaten, clean breaks, lineout success) need event data that
+positions do not contain, so they are not estimated.
+
+These are inferences from positions, not official counts. A ruck is a ball that
+rests within a metre for at least a second with both teams around it, so scrums
+and stationary mauls count too. Zones are wide (outside the 15 m lines), middle
+(the central 15 m) and edge (between). A same-team transfer 5 to 15 m forward is
+neither a pass nor a kick. The defensive line is the median of the team, which
+ignores the back three, and needs ten observed players. There is no goalkeeper
+rule. Direction-dependent values are null while attacking directions are unknown.
 
 ## Commands
 
@@ -127,6 +164,9 @@ missing camera coverage hides control. Open tracking without a view table
 uses the full pitch only when `source_video` is null. Older extracted folders
 with `source_video` but no `view.parquet` have unknown coverage: control and
 lines stay hidden. Re-extract them to obtain camera footprints.
+
+The rest of this section describes football where the two sports differ; see
+[Rugby](#rugby) for the defensive line, passes and goalkeeper rule.
 
 Team shape is of the players in shot (`n` is shown): width is the y extent,
 length is the x extent, and area is the convex hull area. At least four players

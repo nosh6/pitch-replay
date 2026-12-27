@@ -6,7 +6,8 @@ import os
 import cv2
 import numpy as np
 from .video import VideoInfo, VideoReader
-from .pitch_model import LANDMARKS, landmarks
+from .pitch_model import LANDMARKS, pitch_landmarks
+from ..sports import DEFAULT_PITCHES, Pitch, markings
 from .calibration import (
     Calibration,
     Keyframe,
@@ -69,7 +70,11 @@ class ImageViewport:
 
 class CalibrationSession:
     def __init__(
-        self, info: VideoInfo, every_s: float = 4.0, existing: Calibration | None = None
+        self,
+        info: VideoInfo,
+        every_s: float = 4.0,
+        existing: Calibration | None = None,
+        pitch: Pitch = DEFAULT_PITCHES["football"],
     ):
         if not np.isfinite(every_s) or every_s <= 0:
             raise ValueError("every_s must be positive")
@@ -77,8 +82,17 @@ class CalibrationSession:
         self.calibration = (
             deepcopy(existing)
             if existing
-            else Calibration(str(info.path.resolve()), info.fps, 105.0, 68.0, [])
+            else Calibration(
+                str(info.path.resolve()),
+                info.fps,
+                pitch.length,
+                pitch.width,
+                [],
+                pitch.sport,
+                pitch.in_goal,
+            )
         )
+        self.table = pitch_landmarks(self.calibration.pitch)
         step = max(1, round(every_s * info.fps))
         frames = sorted(
             set(range(0, info.n_frames, step))
@@ -89,19 +103,21 @@ class CalibrationSession:
         self.keyframe_frames = sorted(k.frame for k in self.calibration.keyframes)
         self.calibration.keyframes.sort(key=lambda k: k.frame)
         self.current = 0
-        self.active_landmark = next(iter(LANDMARKS))
+        self.active_landmark = next(iter(self.table))
         self._history = []
         self._status_cache = {}
 
     def select_landmark(self, name: str) -> None:
-        if name not in LANDMARKS:
+        if name not in self.table:
             raise ValueError(f"unknown landmark: {name}")
         self.active_landmark = next(
-            n for n in canonical_landmarks() if LANDMARKS[n] == LANDMARKS[name]
+            n
+            for n in canonical_landmarks(self.table)
+            if self.table[n] == self.table[name]
         )
 
     def cycle_landmark(self):
-        names = canonical_landmarks()
+        names = canonical_landmarks(self.table)
         self.active_landmark = names[
             (names.index(self.active_landmark) + 1) % len(names)
         ]
@@ -147,7 +163,7 @@ class CalibrationSession:
         points[self.active_landmark] = (float(px), float(py))
         if k.confirmed is not None and self.active_landmark not in k.confirmed:
             k.confirmed.append(self.active_landmark)
-        names = canonical_landmarks()
+        names = canonical_landmarks(self.table)
         start = names.index(self.active_landmark) + 1
         self.active_landmark = next(
             (n for n in names[start:] + names[:start] if n not in points),
@@ -198,7 +214,7 @@ class CalibrationSession:
 
     def status(self) -> dict:
         result = {}
-        table = landmarks(self.calibration.pitch_length, self.calibration.pitch_width)
+        table = self.table
         for k in self.calibration.keyframes:
             stamp = (
                 tuple(k.points.items()),
@@ -248,30 +264,9 @@ class CalibrationSession:
         return deepcopy(self.calibration)
 
 
-def template_lines(length=105.0, width=68.0):
-    lines = [
-        [
-            (-length / 2, -width / 2),
-            (length / 2, -width / 2),
-            (length / 2, width / 2),
-            (-length / 2, width / 2),
-            (-length / 2, -width / 2),
-        ],
-        [(0, -width / 2), (0, width / 2)],
-    ]
-    angles = np.linspace(0, 2 * np.pi, 100)
-    lines.append(np.column_stack((9.15 * np.cos(angles), 9.15 * np.sin(angles))))
-    for s in (-1, 1):
-        for d, w in ((16.5, 20.16), (5.5, 9.16)):
-            lines.append(
-                [
-                    (s * length / 2, -w),
-                    (s * (length / 2 - d), -w),
-                    (s * (length / 2 - d), w),
-                    (s * length / 2, w),
-                ]
-            )
-    return lines
+def template_lines(pitch=DEFAULT_PITCHES["football"]):
+    marks = markings(pitch)
+    return marks.solid + marks.dashed
 
 
 def preplace(session, reader, previous):
@@ -296,17 +291,26 @@ def preplace(session, reader, previous):
 
 
 def run_calibrate(
-    video: Path, out: Path, every_s: float = 4.0, max_frames: int | None = None
+    video: Path,
+    out: Path,
+    every_s: float = 4.0,
+    max_frames: int | None = None,
+    pitch: Pitch | None = None,
 ) -> None:
     with VideoReader(video) as reader:
-        _run_calibrate(reader, out, every_s, max_frames)
+        _run_calibrate(reader, out, every_s, max_frames, pitch)
 
 
-def _run_calibrate(reader, out, every_s=4.0, max_frames=None):
+def _run_calibrate(reader, out, every_s=4.0, max_frames=None, pitch=None):
     os.environ.setdefault("PYGAME_HIDE_SUPPORT_PROMPT", "1")
     import pygame
 
     existing = load_calibration(out) if Path(out).exists() else None
+    if existing and pitch not in (None, existing.pitch):
+        raise ValueError(
+            f"{out} was calibrated for {existing.pitch}; use a new file for another pitch"
+        )
+    pitch = existing.pitch if existing else pitch or DEFAULT_PITCHES["football"]
     # CLI windows use absolute source-frame coordinates in calibration files.
     info = reader.info
     if existing:
@@ -317,7 +321,7 @@ def _run_calibrate(reader, out, every_s=4.0, max_frames=None):
         ]
         if not existing.keyframes:
             existing = None
-    session = CalibrationSession(info, every_s, existing)
+    session = CalibrationSession(info, every_s, existing, pitch)
     if not session.keyframe_frames:
         raise ValueError("nothing to calibrate")
     pygame.display.init()
@@ -327,9 +331,8 @@ def _run_calibrate(reader, out, every_s=4.0, max_frames=None):
         pygame.display.set_caption("pitch-replay calibration — far/top is negative y")
         font = pygame.font.Font(None, 20)
         clock = pygame.time.Clock()
-        table = landmarks(
-            session.calibration.pitch_length, session.calibration.pitch_width
-        )
+        table = session.table
+        pitch = session.calibration.pitch
         names = canonical_landmarks(table)
         drawn, running = 0, True
         chosen = session.keyframe_frames[0]
@@ -340,7 +343,7 @@ def _run_calibrate(reader, out, every_s=4.0, max_frames=None):
             sw, sh = screen.get_size()
             view.rect = (12, 70, max(160, sw - 370), max(120, sh - 270))
             dc = (sw - 178, 290)
-            ds = min(3.0, (sh - 270) / 80)
+            ds = min(3.0, (sh - 270) / 80, 335 / pitch.playing_length)
             diagram = {
                 n: (round(dc[0] + table[n][0] * ds), round(dc[1] + table[n][1] * ds))
                 for n in names
@@ -433,9 +436,7 @@ def _run_calibrate(reader, out, every_s=4.0, max_frames=None):
             screen.fill((15, 25, 31))
             image = decoded.copy()
             if chosen == k.frame and status["H"] is not None:
-                for line in template_lines(
-                    session.calibration.pitch_length, session.calibration.pitch_width
-                ):
+                for line in template_lines(pitch):
                     pts = unproject(status["H"], line)
                     if np.isfinite(pts).all():
                         cv2.polylines(
@@ -469,7 +470,7 @@ def _run_calibrate(reader, out, every_s=4.0, max_frames=None):
                         font.render(short, True, colour), (pos[0] + 7, pos[1] - 10)
                     )
                 screen.set_clip(None)
-            for line in template_lines():
+            for line in template_lines(pitch):
                 pygame.draw.lines(
                     screen,
                     (170, 200, 185),

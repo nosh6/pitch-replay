@@ -1,6 +1,7 @@
 """Command-line entry point for the viewer half of pitch-replay."""
 
 import argparse
+from dataclasses import replace
 import json
 from pathlib import Path
 import re
@@ -11,6 +12,7 @@ from kloppy.exceptions import KloppyError
 from .export import render_video
 from .importers import import_open_data
 from .renderer import RenderOptions
+from .sports import DEFAULT_PITCHES, SPORTS
 from .stats import summary
 from .synthetic import synthetic_clip
 from .tracking import load_clip, save_clip
@@ -32,13 +34,18 @@ def _size(value):
 
 
 def _parser():
-    parser = _Parser(prog="pitch-replay", description="Replay football tracking data")
+    parser = _Parser(
+        prog="pitch-replay", description="Replay rugby and football tracking data"
+    )
     sub = parser.add_subparsers(dest="command", required=True)
-    demo = sub.add_parser("demo", help="download open data, or use the offline demo")
-    demo.add_argument("--offline", action="store_true")
+    demo = sub.add_parser("demo", help="replay a scripted rugby or football clip")
+    demo.add_argument("--sport", choices=SPORTS, default="rugby")
+    demo.add_argument(
+        "--offline", action="store_true", help="football: skip the open-data download"
+    )
     demo.add_argument("--no-view", action="store_true")
     demo.add_argument("-o", type=Path, default=Path("build/demo"))
-    importer = sub.add_parser("import", help="import open tracking data")
+    importer = sub.add_parser("import", help="import open football tracking data")
     importer.add_argument("provider", choices=("metrica", "skillcorner"))
     importer.add_argument("--match-id", required=True)
     importer.add_argument("--start", type=float, default=0.0)
@@ -72,8 +79,12 @@ def _parser():
         p.add_argument("-o", type=Path, required=True)
         p.add_argument("--start", type=float, default=0.0)
         p.add_argument("--end", type=float)
+        p.add_argument("--sport", choices=SPORTS, help="default: rugby")
         if command == "calibrate":
             p.add_argument("--every", type=float, default=4.0)
+            p.add_argument("--pitch-length", type=float, help="goal line to goal line")
+            p.add_argument("--pitch-width", type=float)
+            p.add_argument("--in-goal", type=float, help="rugby in-goal depth")
         else:
             group = p.add_mutually_exclusive_group(required=True)
             group.add_argument("--calibration", type=Path)
@@ -92,6 +103,22 @@ def _parser():
     return parser
 
 
+def _requested_pitch(args):
+    """The pitch asked for on the command line, or None to keep an existing file's."""
+    sizes = {
+        "length": args.pitch_length,
+        "width": args.pitch_width,
+        "in_goal": args.in_goal,
+    }
+    sizes = {k: v for k, v in sizes.items() if v is not None}
+    if args.sport is None and not sizes and args.o.exists():
+        return None
+    sport = args.sport or "rugby"
+    if sport != "rugby" and "in_goal" in sizes:
+        raise ValueError("--in-goal applies to rugby only")
+    return replace(DEFAULT_PITCHES[sport], **sizes)
+
+
 def _extract_command(args):
     if not args.video.is_file():
         raise ValueError(f"Unreadable video: {args.video}")
@@ -105,7 +132,7 @@ def _extract_command(args):
         if args.command == "calibrate":
             from .extract.calibrate_ui import _run_calibrate
 
-            _run_calibrate(reader, args.o, args.every)
+            _run_calibrate(reader, args.o, args.every, pitch=_requested_pitch(args))
             return
     fps = reader.info.fps
     from .extract.calibration import load_calibration, KeyframeFlowMapper
@@ -116,8 +143,16 @@ def _extract_command(args):
     mapper = (
         KeyframeFlowMapper(load_calibration(args.calibration))
         if args.calibration
-        else KeypointModelMapper(args.pitch_weights, args.device)
+        else KeypointModelMapper(
+            args.pitch_weights,
+            args.device,
+            pitch=DEFAULT_PITCHES[args.sport or "rugby"],
+        )
     )
+    if args.calibration and args.sport not in (None, mapper.calibration.sport):
+        raise ValueError(
+            f"calibration is for {mapper.calibration.sport}, not {args.sport}"
+        )
     if isinstance(mapper, KeyframeFlowMapper) and not __import__("math").isclose(
         mapper.calibration.fps, fps, rel_tol=0.001
     ):
@@ -158,8 +193,8 @@ def main(argv: list[str] | None = None) -> int:
     try:
         args = _parser().parse_args(argv)
         if args.command == "demo":
-            if args.offline:
-                clip = synthetic_clip()
+            if args.sport == "rugby" or args.offline:
+                clip = synthetic_clip(sport=args.sport)
             else:
                 try:
                     clip = import_open_data("metrica", 1, end_s=10.0)

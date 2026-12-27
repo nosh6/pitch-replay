@@ -9,6 +9,11 @@ and `away` (each with `name` and `colour` matching `^#[0-9A-Fa-f]{6}$`), `pitch_
 shot spans and old files without a reason display "camera away". Empty segments mean all frames
 are usable; frames inside an unusable segment are excluded from statistics.
 Frames outside listed segments remain usable. Default dimensions are 105 × 68.
+Optional `sport` is `"football"` (the default for files without it) or `"rugby"`.
+Optional `in_goal` (default 0) is the rugby in-goal depth in metres.
+`pitch_length` always runs from goal line to goal line, so the playing area is
+`pitch_length + 2 × in_goal` long and valid x values extend into the in-goals.
+A default rugby clip is 100 × 70 with 10 m in-goals: x runs from −60 to 60.
 Every segment must satisfy `0 <= start_frame <= end_frame < n_frames`.
 A zero-frame clip therefore has no segments and draws a normal empty pitch.
 The duration is n_frames / fps, including frames with no objects.
@@ -102,7 +107,7 @@ Ball spot suppression and stationary penalties are heuristics; interpolated
 ball rows retain the explicit exception above.
 
 Calibration files are a separate version-1 JSON contract (`video`, `fps`,
-`pitch_length`, `pitch_width`, `keyframes`). Each keyframe has `frame`, `points`
+`pitch_length`, `pitch_width`, `keyframes`, and optional `sport` and `in_goal` as above). Each keyframe has `frame`, `points`
 and optional `confirmed`: null/missing treats all points as legacy clicks;
 `[]` confirms none. Unconfirmed points are ignored for extraction. See
 [calibration and error semantics](extract.md#calibration). Mapping-cache `error`

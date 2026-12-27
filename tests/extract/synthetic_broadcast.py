@@ -4,6 +4,7 @@ import cv2
 import numpy as np
 import pandas as pd
 from pitch_replay.extract.homography import unproject
+from pitch_replay.sports import markings
 
 
 def make_broadcast(clip, path, size=(960, 540), pan=True, partial_pitch=False):
@@ -22,7 +23,11 @@ def make_broadcast(clip, path, size=(960, 540), pan=True, partial_pitch=False):
     try:
         for f in range(clip.meta.n_frames):
             # Mild perspective, everything on the pitch remains in frame.
-            sx, sy = (w / 65, h / 55) if partial_pitch else (w / 120, h / 86)
+            sx, sy = (
+                (w / 65, h / 55)
+                if partial_pitch
+                else (w / (clip.meta.playing_length + 15), h / 86)
+            )
             tx = w / 2 + (12 * np.sin(f / clip.meta.fps * 0.3) if pan else 0)
             if partial_pitch:
                 tx += w * 0.35
@@ -35,20 +40,9 @@ def make_broadcast(clip, path, size=(960, 540), pan=True, partial_pitch=False):
                 px = unproject(H, np.array(points)).round().astype("int32")
                 cv2.polylines(image, [px], closed, (225, 235, 225), 2, cv2.LINE_AA)
 
-            line([(-52.5, -34), (52.5, -34), (52.5, 34), (-52.5, 34)], True)
-            line([(0, -34), (0, 34)])
-            theta = np.linspace(0, 2 * np.pi, 100)
-            line(np.column_stack((9.15 * np.cos(theta), 9.15 * np.sin(theta))), True)
-            for s in (-1, 1):
-                for d, b in ((16.5, 20.16), (5.5, 9.16)):
-                    line(
-                        [
-                            (s * 52.5, -b),
-                            (s * (52.5 - d), -b),
-                            (s * (52.5 - d), b),
-                            (s * 52.5, b),
-                        ]
-                    )
+            marks = markings(clip.meta.pitch)
+            for points in marks.solid + marks.dashed:
+                line(points)
             # Tiny deterministic grass texture supplies optical-flow features.
             for x in np.arange(-48, 50, 6):
                 for y in np.arange(-30, 32, 6):

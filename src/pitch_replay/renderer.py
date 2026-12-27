@@ -6,7 +6,8 @@ import math
 import numpy as np
 import skia
 
-from . import stats
+from . import rugby, stats
+from .sports import markings
 from .tracking import Clip
 from .colours import display_colours, control_tints
 
@@ -98,6 +99,9 @@ class Renderer:
             for r in stats.smoothed_speed(clip).itertuples(index=False)
         }
         self._shares, self._passes = stats.cumulative_team_stats(clip)
+        self._rugby = clip.meta.sport == "rugby"
+        self._territory = rugby.cumulative_territory(clip) if self._rugby else None
+        self._entries = rugby.cumulative_entries_22(clip) if self._rugby else None
         self._kin = {
             (r.frame, r.track_id): (r.speed_mps, r.cum_distance_m)
             for r in stats.track_kinematics(clip).itertuples(index=False)
@@ -127,7 +131,7 @@ class Renderer:
             else min(available * 0.055, height * 0.10)
         )
         scale = min(
-            (available - 2 * margin) / self.clip.meta.pitch_length,
+            (available - 2 * margin) / self.clip.meta.playing_length,
             (height - 2 * margin) / self.clip.meta.pitch_width,
         )
         return available / 2, height / 2, scale, available
@@ -180,7 +184,7 @@ class Renderer:
         canvas = surface.getCanvas()
         canvas.clear(_colour("#0C151C"))
         cx, cy, scale, _ = self._geometry(opts)
-        length, width = self.clip.meta.pitch_length, self.clip.meta.pitch_width
+        length, width = self.clip.meta.playing_length, self.clip.meta.pitch_width
         canvas.save()
         canvas.translate(cx, cy)
         canvas.scale(scale, scale)
@@ -195,41 +199,21 @@ class Renderer:
                     _paint(_colour("#1C443B")),
                 )
         line = _paint(_colour("#A2BFB2", 0.85), max(0.13, 1.2 / scale))
-        canvas.drawRect(rect, line)
-        canvas.drawLine(0, -width / 2, 0, width / 2, line)
-        canvas.drawCircle(0, 0, 9.15, line)
-        canvas.drawCircle(0, 0, 0.22, _paint(_colour("#D2E1D8")))
-        for sign in (-1, 1):
-            goal_x = sign * length / 2
-            for depth, box_width in [(16.5, 40.32), (5.5, 18.32)]:
-                x0, x1 = sorted((goal_x, goal_x - sign * depth))
-                canvas.drawRect(
-                    skia.Rect.MakeLTRB(x0, -box_width / 2, x1, box_width / 2), line
-                )
-            spot_x = goal_x - sign * 11
-            canvas.drawCircle(spot_x, 0, 0.22, _paint(_colour("#D2E1D8")))
-            arc = skia.Rect.MakeLTRB(spot_x - 9.15, -9.15, spot_x + 9.15, 9.15)
-            angle = math.degrees(math.acos(5.5 / 9.15))
-            canvas.drawArc(
-                arc, -angle if sign < 0 else 180 - angle, 2 * angle, False, line
-            )
-            x0, x1 = sorted((goal_x, goal_x + sign * 2))
-            canvas.drawRect(skia.Rect.MakeLTRB(x0, -3.66, x1, 3.66), line)
-            for sy in (-1, 1):
-                corner_y = sy * width / 2
-                oval = skia.Rect.MakeLTRB(
-                    goal_x - 1, corner_y - 1, goal_x + 1, corner_y + 1
-                )
-                start = (
-                    0
-                    if sign < 0 and sy < 0
-                    else 90
-                    if sign > 0 and sy < 0
-                    else 180
-                    if sign > 0
-                    else 270
-                )
-                canvas.drawArc(oval, start, 90, False, line)
+        marks = markings(self.clip.meta.pitch)
+        dash = _paint(_colour("#A2BFB2", 0.85), max(0.13, 1.2 / scale))
+        # Rugby dash lines: five-metre dashes, as in Law 1.
+        dash.setPathEffect(skia.DashPathEffect.Make([5.0, 2.5], 0))
+        for lines, paint in ((marks.solid, line), (marks.dashed, dash)):
+            for points in lines:
+                path = skia.Path()
+                path.addPoly([(float(x), float(y)) for x, y in points], False)
+                canvas.drawPath(path, paint)
+        for x, y in marks.spots:
+            canvas.drawCircle(x, y, 0.22, _paint(_colour("#D2E1D8")))
+        for x, y in marks.posts:
+            canvas.drawCircle(x, y, 0.45, _paint(_colour("#F5F1D6")))
+        for (x0, y0), (x1, y1) in zip(marks.posts[::2], marks.posts[1::2]):
+            canvas.drawLine(x0, y0, x1, y1, _paint(_colour("#F5F1D6"), 0.3))
         canvas.restore()
         # Only retain the current geometry, avoiding growth while resizing.
         self._static = {key: surface.makeImageSnapshot()}
@@ -255,10 +239,12 @@ class Renderer:
         radius = max(3, 8 * unit)
         pitch_rect = skia.Rect.MakeLTRB(
             *self.pitch_to_px(
-                -self.clip.meta.pitch_length / 2, -self.clip.meta.pitch_width / 2, opts
+                -self.clip.meta.playing_length / 2,
+                -self.clip.meta.pitch_width / 2,
+                opts,
             ),
             *self.pitch_to_px(
-                self.clip.meta.pitch_length / 2, self.clip.meta.pitch_width / 2, opts
+                self.clip.meta.playing_length / 2, self.clip.meta.pitch_width / 2, opts
             ),
         )
         if opts.heatmap in ("home", "away"):
@@ -515,15 +501,29 @@ class Renderer:
         passes = dict(
             zip(("home", "away"), self._passes[index] if len(self._passes) else (0, 0))
         )
-        self._hud_text(canvas, "PASSES", x, y + 471 * u, 18 * u, "#9DB4BF")
-        self._hud_text(
-            canvas,
-            f"{passes['home']}   /   {passes['away']}",
-            x,
-            y + 515 * u,
-            30 * u,
-            mono=True,
-        )
+        if self._rugby:
+            columns = [
+                ("PASSES", f"{passes['home']} / {passes['away']}", 0),
+                ("TERRITORY", self._territory_text(index), 140),
+                ("22 ENTRIES", self._entries_text(index), 315),
+            ]
+            for label, value, dx in columns:
+                self._hud_text(
+                    canvas, label, x + dx * u, y + 471 * u, 17 * u, "#9DB4BF"
+                )
+                self._hud_text(
+                    canvas, value, x + dx * u, y + 513 * u, 24 * u, mono=True
+                )
+        else:
+            self._hud_text(canvas, "PASSES", x, y + 471 * u, 18 * u, "#9DB4BF")
+            self._hud_text(
+                canvas,
+                f"{passes['home']}   /   {passes['away']}",
+                x,
+                y + 515 * u,
+                30 * u,
+                mono=True,
+            )
         current = self._current(frame)
         home_space = current.get("home_space", float("nan"))
         away_space = current.get("away_space", float("nan"))
@@ -631,6 +631,17 @@ class Renderer:
             "#728B98",
         )
 
+    def _territory_text(self, index):
+        if self._territory is None or not len(self._territory):
+            return "—"
+        home, away = self._territory[index]
+        return f"{home:.0%} / {away:.0%}" if home + away else "—"
+
+    def _entries_text(self, index):
+        if self._entries is None or not len(self._entries):
+            return "—"
+        return f"{self._entries[index][0]} / {self._entries[index][1]}"
+
     def _label_note(self, opts):
         return (
             "labels: speed (km/h)"
@@ -727,6 +738,15 @@ class Renderer:
         if self._summary["attack_directions"]["source"] == "inferred":
             self._hud_text(
                 canvas, "direction inferred", 35 * u, y + 53 * u, 15 * u, "#FFCB69"
+            )
+        if self._rugby:
+            self._hud_text(
+                canvas,
+                f"TERR {self._territory_text(index)}  22s {self._entries_text(index)}",
+                opts.width * 0.76,
+                y - 32 * u,
+                21 * u,
+                mono=True,
             )
         self._hud_text(
             canvas,

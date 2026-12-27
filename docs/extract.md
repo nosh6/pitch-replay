@@ -18,6 +18,13 @@ Python 3.12 is tested. `uv run --extra extract` retains the optional runtime;
 
 ## Calibration
 
+Calibration is for rugby unless you pass `--sport football`; the file remembers
+its sport and extraction follows it. Rugby landmarks are line crossings and post
+bases: `left_22m_far` is the left 22 at the far touchline, `left_22m_15m_far` the
+same line at the dash line 15 m in, `left_post_near` the foot of a post. Pass
+`--pitch-length`, `--pitch-width` or `--in-goal` if the ground is not
+100 × 70 m with 10 m in-goals; wrong dimensions distort every measurement.
+
 Click a landmark in the diagram, then its pixel in the image. The active
 landmark is highlighted. Tab and automatic advance skip aliases. Use points
 spread across the visible pitch: at least four must form a basis with no three
@@ -133,6 +140,12 @@ participate in possession but do not have image boxes. Detection rates do not
 establish accuracy. For custom pitches, direct `select_ball` callers can set
 `dets.attrs['pitch_length']` and `['pitch_width']`; the pipeline supplies them.
 
+In rugby there is no goalkeeper: any third kit is an official. No spot is
+suppressed, because the ball often rests at rucks and place kicks. The default
+detector is not trained on rugby. Expect the ball to be missed in rucks and
+players to merge in mauls, scrums and tackles; ruck, pass and possession figures
+suffer first. Supply fine-tuned weights when you have them.
+
 ## Caches, output and rendering
 
 Detections, mappings and torso samples have separate caches under `<out>/.cache`,
@@ -171,7 +184,7 @@ with `--pitch-weights YOUR_WEIGHTS.pt`, or use `--detector ultralytics` and
 Both adapters lazily import `ultralytics` and explain `pip install ultralytics`
 and its AGPL-3.0 licence if missing. It is never in `pyproject.toml` or `uv.lock`.
 Check code, weights and data rights separately. Python callers can customise
-`keypoint_names` and `class_map` for model conventions.
+`keypoint_names` (rugby defaults to the order of `rugby_landmarks()`) and `class_map` for model conventions.
 
 Measurements cover visible tracks, not named players or full-match totals.
 Similar kits, people projecting inside the pitch, ball false positives, flow

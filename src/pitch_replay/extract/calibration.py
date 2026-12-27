@@ -6,10 +6,11 @@ from pathlib import Path
 from typing import Protocol
 import cv2
 import numpy as np
+from ..sports import SPORTS, Pitch
 from ..tracking import Segment
 from .video import VideoReader
 from .homography import CalibrationError, fit_homography, project
-from .pitch_model import landmarks
+from .pitch_model import pitch_landmarks
 
 
 @dataclass
@@ -33,6 +34,12 @@ class Calibration:
     pitch_length: float
     pitch_width: float
     keyframes: list[Keyframe]
+    sport: str = "football"  # files written before rugby support carry no sport
+    in_goal: float = 0.0
+
+    @property
+    def pitch(self) -> Pitch:
+        return Pitch(self.sport, self.pitch_length, self.pitch_width, self.in_goal)
 
 
 def save_calibration(c: Calibration, path: Path) -> None:
@@ -55,8 +62,10 @@ def load_calibration(path: Path) -> Calibration:
             for k in data["keyframes"]
         ]
         c = Calibration(**data)
+        if c.sport not in SPORTS:
+            raise ValueError(f"unknown sport: {c.sport}")
         # Incomplete click sessions are valid files; extraction validates their fits.
-        table = landmarks(c.pitch_length, c.pitch_width)
+        table = pitch_landmarks(c.pitch)
         for k in c.keyframes:
             for name, point in k.points.items():
                 if (
@@ -75,7 +84,7 @@ def load_calibration(path: Path) -> Calibration:
 def validate_calibration(c):
     if not np.isfinite(c.fps) or c.fps <= 0:
         raise CalibrationError("calibration fps must be positive")
-    table = landmarks(c.pitch_length, c.pitch_width)
+    table = pitch_landmarks(c.pitch)
     if not c.keyframes:
         raise CalibrationError("calibration has no keyframes")
     fitted = {}
@@ -284,7 +293,7 @@ class KeyframeFlowMapper:
                 pixels = np.column_stack((xs.ravel(), ys.ravel()))
                 pa, pb = project(a, pixels), project(b, pixels)
                 length, width = (
-                    self.calibration.pitch_length,
+                    self.calibration.pitch.playing_length,
                     self.calibration.pitch_width,
                 )
                 ok = (
