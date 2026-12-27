@@ -15,6 +15,7 @@ SPORTS = ("football", "rugby")
 RUGBY_22 = 22.0
 RUGBY_10 = 10.0
 RUGBY_DASHES = (5.0, 15.0)
+RUGBY_DASH_HALF = 2.5
 RUGBY_POST_HALF_GAP = 2.8
 
 
@@ -87,8 +88,14 @@ def _rugby(pitch):
     edge = l - 5
     dashed = [[(x, -w), (x, w)] for x in (-RUGBY_10, RUGBY_10)]
     dashed += [[(x, -w + 5), (x, w - 5)] for x in (-edge, edge)]
-    dashed += [
-        [(-edge, s * (w - d)), (edge, s * (w - d))]
+    # Along the touchlines, single five-metre dashes: one centred on each line
+    # they cross, and one running infield from each five-metre line.
+    centres = (-l + RUGBY_22, -RUGBY_10, 0, RUGBY_10, l - RUGBY_22)
+    spans = [(x - RUGBY_DASH_HALF, x + RUGBY_DASH_HALF) for x in centres]
+    spans += [(-edge, 5 - edge), (edge - 5, edge)]
+    solid += [
+        [(a, s * (w - d)), (b, s * (w - d))]
+        for a, b in spans
         for d in RUGBY_DASHES
         for s in (-1, 1)
     ]

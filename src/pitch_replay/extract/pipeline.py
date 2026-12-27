@@ -203,6 +203,7 @@ def run_extract(
             Path(__file__).with_name("calibration.py").read_text(),
             Path(__file__).with_name("auto_pitch.py").read_text(),
             Path(__file__).with_name("homography.py").read_text(),
+            Path(__file__).with_name("lines.py").read_text(),
             Path(__file__).with_name("pitch_model.py").read_text(),
             Path(__file__).parents[1].joinpath("sports.py").read_text(),
         )
@@ -372,7 +373,11 @@ def run_extract(
         cleaned = stage("clean-up", lambda: clean_tracks(stitched, fps, segments))
         ball_dets = dets.copy(deep=False)
         ball_dets.attrs.update(
-            pitch_length=length, pitch_width=width, sport=pitch.sport
+            pitch_length=length,
+            pitch_width=width,
+            sport=pitch.sport,
+            stock_detector=isinstance(detector, RFDetrDetector)
+            and detector.weights is None,
         )
         ball = stage("ball", lambda: select_ball(ball_dets, mappings, fps))
         role_by_id = roles.set_index("track_id").role.to_dict()

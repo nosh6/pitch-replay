@@ -5,7 +5,24 @@ import pandas as pd
 from .homography import project
 from .calibration import FrameMapping
 
+# Measured on two passages of one broadcast match with the stock COCO detector:
+# loose balls peak at 0.68-0.80, while knee straps, shirt crests and touch flags
+# never exceed 0.62. A sighting needs one clear frame; the rest may be weaker.
+RUGBY_STOCK_PEAK = 0.65
+RUGBY_STOCK_FLOOR = 0.3
+
 BALL_COLUMNS = ["frame", "x", "y", "observed", "confidence"]
+
+
+def _clear_sightings(path, fps, bridge_s):
+    """Drop the parts of a path, split at long gaps, that never look like a ball."""
+    parts = []
+    for point in path:
+        if not parts or (point[0] - parts[-1][-1][0]) / fps > bridge_s + 1e-8:
+            parts.append([])
+        parts[-1].append(point)
+    clear = [part for part in parts if max(p[3] for p in part) >= RUGBY_STOCK_PEAK]
+    return [point for part in clear for point in part]
 
 
 def select_ball(
@@ -20,6 +37,10 @@ def select_ball(
     length = float(dets.attrs.get("pitch_length", 105.0))
     width = float(dets.attrs.get("pitch_width", 68.0))
     candidates = dets.loc[dets.cls.eq("ball")]
+    # Only the stock detector: other weights have their own confidence scale.
+    strict = dets.attrs.get("sport") == "rugby" and dets.attrs.get("stock_detector")
+    if strict:
+        candidates = candidates.loc[candidates.confidence >= RUGBY_STOCK_FLOOR]
     by_frame = {int(f): g for f, g in candidates.groupby("frame")}
     rows, spans, current, previous_sid = [], [], [], None
     for f, m in enumerate(mappings):
@@ -108,6 +129,8 @@ def select_ball(
             path.append(points[idx])
             idx = prev[idx]
         path.reverse()
+        if strict:
+            path = _clear_sightings(path, fps, bridge_s)
         for i, (f, x, y, c) in enumerate(path):
             if i:
                 pf, px, py, _ = path[i - 1]

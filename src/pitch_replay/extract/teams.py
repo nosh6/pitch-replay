@@ -103,6 +103,18 @@ def assign_roles(
     threshold = np.maximum(15.0, 4 * spread)
     distances = np.linalg.norm(features[:, None, :] - centres[None, :, :], axis=2)
     outlier = pd.Series((distances > threshold[None, :]).all(axis=1), index=c.track_id)
+    if sport == "rugby":
+        # Packs blend shirts, shorts and shadow, which spreads lightness so far
+        # that a red official fits a dark team. Hue without lightness does not.
+        hue = features[:, 1:]
+        middle = np.array([np.median(hue[km.labels_ == i], axis=0) for i in range(2)])
+        off = np.linalg.norm(hue[:, None, :] - middle[None, :, :], axis=2)
+        usual = np.array([np.median(off[km.labels_ == i, i]) for i in range(2)])
+        outlier |= (off > np.maximum(15.0, 4 * usual)[None, :]).all(axis=1)
+        for i in range(2):
+            kit = features[(km.labels_ == i) & ~outlier.to_numpy()]
+            if len(kit):
+                centres[i] = np.median(kit, axis=0)
     # Prefer explicit timestamps; the pipeline supplies t. Otherwise fps may be in attrs.
     if "t" in positions:
         early = positions.loc[positions.t < positions.t.min() + 1]

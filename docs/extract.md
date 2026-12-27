@@ -21,7 +21,8 @@ Python 3.12 is tested. `uv run --extra extract` retains the optional runtime;
 Calibration is for rugby unless you pass `--sport football`; the file remembers
 its sport and extraction follows it. Rugby landmarks are line crossings and post
 bases: `left_22m_far` is the left 22 at the far touchline, `left_22m_15m_far` the
-same line at the dash line 15 m in, `left_post_near` the foot of a post. Pass
+same line at the dash 15 m in, `left_22m_15m_far_right` the right-hand end of that
+five-metre dash, `left_post_near` the foot of a post. Pass
 `--pitch-length`, `--pitch-width` or `--in-goal` if the ground is not
 100 × 70 m with 10 m in-goals; wrong dimensions distort every measurement.
 
@@ -77,7 +78,11 @@ on each side of that window, discovers intervening cuts, and writes local frame
 numbers. It checks calibration/video FPS before segmentation or detection and
 reports both values on mismatch. No propagation or track identity crosses cuts.
 
-Optical flow uses grass features and excludes people boxes. Between anchors,
+Optical flow uses grass features and excludes people boxes. Chained over many
+frames it drifts, so from the first anchor of a shot onwards every frame is also
+aligned with the painted lines (`extract/lines.py`): the predicted markings move
+onto the thin bright ridges found within 12 pixels, and directions without a
+visible line keep the flow estimate. Too few lines leave the flow untouched. Between anchors,
 both estimates are compared at a grid of **visible image pixels on the pitch**;
 uncertainty is disagreement × `4t(1−t)` plus the larger anchor residual. The
 mapping blends over that area. Near an anchor (within 15% of the interval and
@@ -146,6 +151,14 @@ detector is not trained on rugby. Expect the ball to be missed in rucks and
 players to merge in mauls, scrums and tackles; ruck, pass and possession figures
 suffer first. Supply fine-tuned weights when you have them.
 
+Officials are recognised by hue, ignoring lightness, because shade and shorts
+spread the lightness of a pack. With the stock detector, a rugby ball sighting
+needs one frame at confidence 0.65 and drops anything under 0.3: knee straps,
+shirt crests and touch flags reached 0.62 on the match used for testing, loose
+balls 0.68 to 0.80. **A carried ball is normally not detected at all**, so
+possession and passes from the stock detector are incomplete. These thresholds
+come from two passages of a single match and may need adjusting for others.
+
 ## Caches, output and rendering
 
 Detections, mappings and torso samples have separate caches under `<out>/.cache`,
@@ -188,5 +201,5 @@ Check code, weights and data rights separately. Python callers can customise
 
 Measurements cover visible tracks, not named players or full-match totals.
 Similar kits, people projecting inside the pitch, ball false positives, flow
-drift and mistaken fragment stitching remain limitations. Possession/pass
+drift where no line is visible, and mistaken fragment stitching remain limitations. Possession/pass
 counts are rough heuristics. Check the overlay and add anchors when needed.

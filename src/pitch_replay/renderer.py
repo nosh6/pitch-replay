@@ -689,22 +689,25 @@ class Renderer:
         )
         index = max(0, min(frame, self.clip.meta.n_frames - 1))
         shares = self._shares[index] if len(self._shares) else (0.0, 0.0)
+        known = sum(shares) > 0
+        held = [f"{share:.0%}" if known else "—" for share in shares]
         passes = self._passes[index] if len(self._passes) else (0, 0)
         x, w = opts.width * 0.3, opts.width * 0.4
         canvas.save()
         canvas.clipRect(skia.Rect.MakeLTRB(x, y - 45 * u, x + w, opts.height - 1))
         self._hud_text(
             canvas,
-            f"{self.clip.meta.home.name} {shares[0]:.0%}  /  {shares[1]:.0%} {self.clip.meta.away.name}",
+            f"{self.clip.meta.home.name} {held[0]}  /  {held[1]} {self.clip.meta.away.name}",
             x,
             y - 15 * u,
             23 * u,
             right=x + w,
         )
         canvas.drawRect(
-            skia.Rect.MakeXYWH(x, y, w, 8 * u), _paint(_colour(self.colours["away"]))
+            skia.Rect.MakeXYWH(x, y, w, 8 * u),
+            _paint(_colour(self.colours["away"] if known else "#2A3C44")),
         )
-        if sum(shares):
+        if known:
             canvas.drawRect(
                 skia.Rect.MakeXYWH(x, y, w * shares[0], 8 * u),
                 _paint(_colour(self.colours["home"])),

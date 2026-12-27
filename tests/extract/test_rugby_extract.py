@@ -58,6 +58,7 @@ def test_landmark_positions():
     p = RUGBY_LANDMARKS
     assert p["left_22m_far"] == (-28, -35) and p["right_22m_15m_near"] == (28, 20)
     assert p["right_dead_ball_near"] == (60, 35) and p["left_10m_5m_far"] == (-10, -30)
+    assert p["halfway_5m_far_left"] == (-2.5, -30)
     assert p["right_post_near"] == (50, 2.8)
     assert len(set(p.values())) == len(p)
     assert not any("dead_ball" in n for n in rugby_landmarks(in_goal=0))
@@ -104,6 +105,28 @@ def test_third_kit_near_the_goal_line_is_an_official_in_rugby():
     assert roles == {"rugby": "referee", "football": "away"}
 
 
+def test_red_official_is_told_apart_from_a_dark_team():
+    # Lab medians in the range measured on a real scrum: lightness varies a lot
+    # within each pack, and the officials are as dark as the dark team.
+    dark = [(23, 1, -3), (27, 2, 1), (28, 0, 0), (34, 4, 0), (40, 4, 3), (47, 5, 0)]
+    white = [(57, 6, 6), (61, 5, 0), (66, 4, 2), (70, 0, 2), (74, 2, 3), (86, 5, 2)]
+    red = [(36, 37, 27), (44, 26, 18)]
+    kits = dark + white + red
+    colours = pd.DataFrame(
+        [(i, *map(float, lab)) for i, lab in enumerate(kits)],
+        columns=["track_id", "L", "a", "b"],
+    )
+    positions = pd.DataFrame(
+        [(0, 0.0, i, -5.0 if i < 6 else 5.0, i - 7.0) for i in range(len(kits))],
+        columns=["frame", "t", "track_id", "x", "y"],
+    )
+    roles, meta = assign_roles(colours, positions, 120, 70, "rugby")
+    assert list(roles.role) == ["home"] * 6 + ["away"] * 6 + ["referee"] * 2
+    # The reported kit colour ignores the officials.
+    red_part, green_part = (int(meta["home_colour"][i : i + 2], 16) for i in (1, 3))
+    assert red_part - green_part < 15
+
+
 def test_resting_ball_on_halfway_mark_is_kept_in_rugby():
     dets = pd.DataFrame(
         [(f, -1.0, -1.0, 1.0, 1.0, 0.8, "ball") for f in range(20)],
@@ -113,6 +136,27 @@ def test_resting_ball_on_halfway_mark_is_kept_in_rugby():
     assert select_ball(dets, maps, 10).empty
     dets.attrs["sport"] = "rugby"
     assert len(select_ball(dets, maps, 10)) == 20
+
+
+def test_stock_detector_needs_one_clear_sighting_of_a_rugby_ball():
+    def ball(start, confidences):
+        return [
+            (start + i, i - 1.0, -1.0, i + 1.0, 1.0, c, "ball")
+            for i, c in enumerate(confidences)
+        ]
+
+    strap = ball(0, [0.45, 0.62, 0.5])
+    loose = ball(12, [0.4, 0.75, 0.35, 0.2])
+    dets = pd.DataFrame(
+        strap + loose,
+        columns=["frame", "x1", "y1", "x2", "y2", "confidence", "cls"],
+    )
+    maps = [FrameMapping(np.eye(3), 0.0, True, 0) for _ in range(20)]
+    dets.attrs.update(sport="rugby", stock_detector=True)
+    assert list(select_ball(dets, maps, 10).frame) == [12, 13, 14]
+    # Other weights have their own confidence scale and are left alone.
+    dets.attrs["stock_detector"] = False
+    assert set(select_ball(dets, maps, 10).frame) >= {0, 1, 2, 12, 13, 14, 15}
 
 
 def test_calibration_session_and_window_use_rugby_landmarks(tmp_path, monkeypatch):

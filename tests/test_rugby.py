@@ -56,7 +56,10 @@ def test_markings_follow_law_one():
     verticals = {p[0][0] for p in m.solid if len(p) == 2 and p[0][0] == p[1][0]}
     assert verticals == {-50, -28, 0, 28, 50}
     assert {p[0][0] for p in m.dashed if p[0][0] == p[1][0]} == {-45, -10, 10, 45}
-    assert {p[0][1] for p in m.dashed if p[0][1] == p[1][1]} == {-30, -20, 20, 30}
+    dashes = [p for p in m.solid if len(p) == 2 and p[0][1] == p[1][1] != 0]
+    assert {p[0][1] for p in dashes} == {-30, -20, 20, 30}
+    assert {p[1][0] - p[0][0] for p in dashes} == {5}
+    assert {p[0][0] for p in dashes} == {-45, -30.5, -12.5, -2.5, 7.5, 25.5, 40}
     assert max(x for x, _ in m.solid[0]) == 60
     ys = [y for x, y in m.posts if x == 50]
     assert max(ys) - min(ys) == pytest.approx(5.6)
