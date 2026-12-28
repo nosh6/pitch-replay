@@ -98,8 +98,10 @@ viewer or statistics.
 Optional `detections.parquet` holds every raw detection before tracking
 (`frame, x1, y1, x2, y2, confidence, cls`), including those later rejected.
 Optional `mapping.parquet` has one row per usable frame: `frame`, `image_to_pitch`
-(nine floats, a row-major homography from source pixels to pitch metres) and
-`error_m` (NaN when unknown). Only the browser player reads these two tables.
+(nine floats, a row-major homography from lens-corrected pixels to pitch metres),
+`error_m` (NaN when unknown) and `k1`. With u and v the offsets from the image
+centre divided by half its width, the corrected offsets are `(u, v)(1 + k1 (u² + v²))`;
+zero or a missing column means no correction. Only the browser player reads these two tables.
 
 
 Team `colour` records the measured kit colour, not a guaranteed legible display

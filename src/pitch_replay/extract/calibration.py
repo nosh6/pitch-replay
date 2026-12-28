@@ -9,7 +9,7 @@ import numpy as np
 from ..sports import SPORTS, Pitch
 from ..tracking import Segment
 from .video import VideoReader
-from .homography import CalibrationError, fit_homography, project
+from .homography import CalibrationError, Lens, fit_homography, project
 from .lines import line_samples, refine_on_lines
 from .pitch_model import pitch_landmarks
 
@@ -115,6 +115,12 @@ class FrameMapping:
     error_m: float
     usable: bool
     segment_id: int | None = None
+    lens: Lens | None = None  # H then maps lens-corrected pixels
+
+    def to_pitch(self, image_pts: np.ndarray) -> np.ndarray:
+        """Pitch metres of source pixels."""
+        points = image_pts if self.lens is None else self.lens.undistort(image_pts)
+        return project(self.H, points)
 
 
 class PitchMapper(Protocol):

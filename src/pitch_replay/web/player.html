@@ -209,9 +209,17 @@ function fit(w, h) {
   const s = Math.min(w / C.width, h / C.height);
   return { s, x: (w - C.width * s) / 2, y: (h - C.height * s) / 2 };
 }
-function toImage(c, x, y) {
-  const w = c[6] * x + c[7] * y + c[8];
-  return w <= 1e-9 ? null : [(c[0] * x + c[1] * y + c[2]) / w, (c[3] * x + c[4] * y + c[5]) / w];
+function toImage(F, x, y) {
+  const c = F.c, w = c[6] * x + c[7] * y + c[8];
+  if (w <= 1e-9) return null;
+  const p = [(c[0] * x + c[1] * y + c[2]) / w, (c[3] * x + c[4] * y + c[5]) / w];
+  if (!F.k) return p;
+  // Bend the ideal point as the lens does, in units of half the width.
+  const h = C.width / 2, u = p[0] / h - 1, v = (p[1] - C.height / 2) / h, far = u * u + v * v;
+  if (far > 9) return null;
+  let s = 1;
+  for (let i = 0; i < 8; i++) s = 1 / (1 + F.k * far * s * s);
+  return [(u * s + 1) * h, v * s * h + C.height / 2];
 }
 function path(g, points) {
   let open = false;
@@ -285,7 +293,7 @@ function drawOverlay() {
   g.lineJoin = "round";
   if (on.lines && F.c) {
     for (const [line, alpha] of LINES) {
-      path(g, line.map(([x, y]) => px(toImage(F.c, x, y))));
+      path(g, line.map(([x, y]) => px(toImage(F, x, y))));
       g.globalAlpha = alpha;
       g.strokeStyle = "#071a13"; g.lineWidth = 4; g.stroke();
       g.strokeStyle = "#ff3df2"; g.lineWidth = 1.75; g.stroke();
@@ -294,7 +302,7 @@ function drawOverlay() {
   }
   if (F.c) for (const [id] of F.p) {
     if (id === 0 || !(on.trails || chosen(id))) continue;
-    path(g, trail(id).map(p => p && px(toImage(F.c, ...p))));
+    path(g, trail(id).map(p => p && px(toImage(F, ...p))));
     g.globalAlpha = faded(id); g.strokeStyle = colourOf(id); g.lineWidth = chosen(id) ? 3.5 : 2; g.stroke();
   }
   g.globalAlpha = 1;
@@ -306,7 +314,7 @@ function drawOverlay() {
   if (on.boxes) {
     const boxed = new Set(F.b.map(b => b[0]));
     if (F.c) for (const [id, x, y] of F.p) {
-      const p = boxed.has(id) || id === 0 ? null : px(toImage(F.c, x, y));
+      const p = boxed.has(id) || id === 0 ? null : px(toImage(F, x, y));
       if (!p) continue;
       g.globalAlpha = faded(id); g.strokeStyle = colourOf(id); g.lineWidth = 2; g.setLineDash([4, 3]);
       g.beginPath(); g.ellipse(p[0], p[1], 26 * v.s, 9 * v.s, 0, 0, 7); g.stroke(); g.setLineDash([]);
@@ -329,7 +337,7 @@ function drawOverlay() {
     g.globalAlpha = faded(id);
     tag(g, `${Math.round(speed)} km/h`, a, d + size * 1.35 + 3, "#f3f7ef", size - 1);
   }
-  const m = measure(), ends = m && F.c && [m.a, m.b].map(p => px(toImage(F.c, ...p)));
+  const m = measure(), ends = m && F.c && [m.a, m.b].map(p => px(toImage(F, ...p)));
   if (ends && ends[0] && ends[1]) ruler(g, ...ends, m, size + 4);
   g.restore();
 }

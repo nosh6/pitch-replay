@@ -83,7 +83,9 @@ def player_data(clip: Clip, width: int, height: int, title: str, lang: str) -> d
     )
     mapping = _optional(clip, "mapping.parquet", ["frame", "image_to_pitch", "error_m"])
     n = clip.meta.n_frames
-    frames = [{"b": [], "p": [], "r": [], "c": None, "v": None} for _ in range(n)]
+    frames = [
+        {"b": [], "p": [], "r": [], "c": None, "k": 0, "v": None} for _ in range(n)
+    ]
     for r in boxes.itertuples():
         frames[r.frame]["b"].append(
             [int(r.track_id), *map(round, (r.x1, r.y1, r.x2, r.y2))]
@@ -108,6 +110,7 @@ def player_data(clip: Clip, width: int, height: int, title: str, lang: str) -> d
         frames[frame]["r"] = rows
     for r in mapping.itertuples():
         frames[r.frame]["c"] = _camera(r.image_to_pitch, width, height)
+        frames[r.frame]["k"] = round(float(getattr(r, "k1", 0.0)), 5)
     if clip.view is not None:
         for r in clip.view.itertuples():
             frames[r.frame]["v"] = [round(float(v), 1) for v in r.polygon]

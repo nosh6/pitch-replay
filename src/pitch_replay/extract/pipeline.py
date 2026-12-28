@@ -22,7 +22,7 @@ from .calibration import (
     KeyframeFlowMapper,
     Keyframe,
 )
-from .homography import CalibrationError, project, visible_polygon
+from .homography import CalibrationError, Lens, visible_polygon
 from .teams import track_colours, assign_roles
 from .cleanup import stitch_tracks, clean_tracks
 from .ball import select_ball
@@ -223,10 +223,20 @@ def run_extract(
                 with np.load(map_path, allow_pickle=False) as data:
                     return [
                         FrameMapping(
-                            H if valid else None, float(error), bool(valid), int(sid)
+                            H if valid else None,
+                            float(error),
+                            bool(valid),
+                            int(sid),
+                            Lens(float(k1), reader.info.width, reader.info.height)
+                            if k1
+                            else None,
                         )
-                        for H, error, valid, sid in zip(
-                            data["H"], data["error"], data["usable"], data["sid"]
+                        for H, error, valid, sid, k1 in zip(
+                            data["H"],
+                            data["error"],
+                            data["usable"],
+                            data["sid"],
+                            data["k1"],
                         )
                     ]
             result = (
@@ -254,6 +264,7 @@ def run_extract(
                     error=np.array([m.error_m for m in result]),
                     usable=np.array([m.usable for m in result]),
                     sid=np.array([m.segment_id for m in result]),
+                    k1=np.array([0.0 if m.lens is None else m.lens.k1 for m in result]),
                 )
                 Path(file.name).replace(map_path)
             return result
@@ -306,7 +317,7 @@ def run_extract(
             for f, g in tracks.groupby("frame"):
                 if f not in sid_by_frame:
                     continue
-                xy = project(mappings[f].H, np.column_stack(((g.x1 + g.x2) / 2, g.y2)))
+                xy = mappings[f].to_pitch(np.column_stack(((g.x1 + g.x2) / 2, g.y2)))
                 for r, (x, y) in zip(g.itertuples(), xy):
                     if np.isfinite([x, y]).all():
                         rows.append(
@@ -444,8 +455,7 @@ def run_extract(
                 candidates = dets.loc[dets.frame.eq(r.frame) & dets.cls.eq("ball")]
                 if candidates.empty:
                     continue
-                pts = project(
-                    mappings[r.frame].H,
+                pts = mappings[r.frame].to_pitch(
                     np.column_stack(
                         (
                             (candidates.x1 + candidates.x2) / 2,
@@ -472,11 +482,16 @@ def run_extract(
             dets.to_parquet(staging / "detections.parquet", index=False)
             pd.DataFrame(
                 [
-                    (f, m.H.astype(float).ravel(), m.error_m)
+                    (
+                        f,
+                        m.H.astype(float).ravel(),
+                        m.error_m,
+                        0.0 if m.lens is None else m.lens.k1,
+                    )
                     for f, m in enumerate(mappings)
                     if m.usable
                 ],
-                columns=["frame", "image_to_pitch", "error_m"],
+                columns=["frame", "image_to_pitch", "error_m", "k1"],
             ).astype({"frame": "int32"}).to_parquet(
                 staging / "mapping.parquet", index=False
             )

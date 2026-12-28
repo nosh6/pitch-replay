@@ -2,7 +2,6 @@
 
 import numpy as np
 import pandas as pd
-from .homography import project
 from .calibration import FrameMapping
 
 # Measured on two passages of one broadcast match with the stock COCO detector:
@@ -60,7 +59,7 @@ def select_ball(
             if g is None:
                 continue
             xy = np.column_stack(((g.x1 + g.x2) / 2, (g.y1 + g.y2) / 2))
-            pitch = project(mappings[f].H, xy)
+            pitch = mappings[f].to_pitch(xy)
             for (x, y), conf in zip(pitch, g.confidence):
                 if (
                     np.isfinite([x, y]).all()
