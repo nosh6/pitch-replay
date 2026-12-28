@@ -26,6 +26,7 @@ from .calibration import (
 )
 from .homography import CalibrationError, Lens, visible_polygon
 from .teams import track_colours, assign_roles
+from .kits import ROLE_CHANCES, KitReader
 from .cleanup import clean_tracks
 from .ball import select_ball
 
@@ -54,6 +55,7 @@ class ExtractConfig:
     # names stable between separately extracted passages of one match.
     kits: dict | None = None
     names: tuple[str, str] = ("Home", "Away")
+    kit_reader: KitReader | None = None  # network that names teams, see kits.py
 
 
 def _settings(value):
@@ -348,6 +350,8 @@ def run_extract(
             return sampled
 
         looks = stage("kit colours", sample_looks)
+        if config.kit_reader is not None:
+            people = stage("kits", lambda: _read_kits(config.kit_reader, people, reader))
         tracks = stage(
             "people tracks",
             lambda: track_on_pitch(people, fps, segments, mappings, looks),
@@ -404,6 +408,8 @@ def run_extract(
         colour_path = cache / f"colours-{colour_key}.parquet"
 
         def sample_colours():
+            if config.kit_reader is not None:
+                return pd.DataFrame(columns=["track_id", "L", "a", "b"])
             if colour_path.exists():
                 return pd.read_parquet(colour_path)
             sampled = track_colours(tracks, reader)
@@ -421,6 +427,14 @@ def run_extract(
                 right_on="track_id",
                 suffixes=("", "_image"),
             )
+            chances = None
+            if config.kit_reader is not None:
+                box = ["frame", "x1", "y1", "x2", "y2"]
+                chances = tracks.rename(columns={"track_id": "original_track_id"})
+                chances = chances.merge(people[[*box, *ROLE_CHANCES]], on=box).merge(
+                    pos[["frame", "original_track_id", "track_id"]],
+                    on=["frame", "original_track_id"],
+                )
             return assign_roles(
                 colour[["track_id", "L", "a", "b"]],
                 pos,
@@ -428,6 +442,7 @@ def run_extract(
                 width,
                 pitch.sport,
                 config.kits,
+                chances,
             )
 
         roles, colours = stage("roles", teams)
@@ -582,6 +597,16 @@ def run_extract(
                 n,
             )
         return clip
+
+
+def _read_kits(kit_reader, people, reader):
+    people = people.assign(**{name: 0.0 for name in ROLE_CHANCES})
+    chances = np.zeros((len(people), len(ROLE_CHANCES)))
+    boxes = people[["x1", "y1", "x2", "y2"]].to_numpy(float)
+    for frame, rows in sorted(people.groupby("frame").indices.items()):
+        chances[rows] = kit_reader.read(reader.read(int(frame)), boxes[rows])
+    people[ROLE_CHANCES] = chances
+    return people
 
 
 def _mapper_pitch(mapper) -> Pitch:

@@ -17,6 +17,7 @@ from sklearn.linear_model import LogisticRegression
 from ..tracking import Segment
 from .calibration import FrameMapping, grass_mask
 from .detect import DET_COLUMNS
+from .kits import ROLE_CHANCES
 from .light import light_gains, relight
 from .shirt_numbers import NumberReader
 from .video import VideoReader
@@ -33,6 +34,7 @@ B_EDGES = (-8, 12)
 N_BINS = (len(L_EDGES) + 1) * (len(A_EDGES) + 1) * (len(B_EDGES) + 1)
 N_LOOK = 3 * len(BANDS)
 KIT_CERTAINTY = 0.9
+READER_CERTAINTY = 0.8
 SHADE_GAIN = 1.6  # people who need less light than this are not in the shade
 READS_PER_S = 6  # images per second in which shirt numbers are read
 READ_SCORE = 0.6  # below, a shirt number is often misread
@@ -70,7 +72,9 @@ def look_at_people(dets: pd.DataFrame, reader: VideoReader) -> np.ndarray:
     looks = np.full((len(dets), N_LOOK + N_BINS + 2), np.nan)
     looks[:, -2:] = -1, 0
     next_read = 0
-    numbers, confidence = NumberReader(), dets.confidence.to_numpy(float)
+    # As many threads as the caller left to OpenCV: clips are often run side by side.
+    numbers = NumberReader(max(1, cv2.getNumThreads()))
+    confidence = dets.confidence.to_numpy(float)
     rows = {int(f): i for f, i in dets.groupby("frame").indices.items()}
     corners = dets[["x1", "y1", "x2", "y2"]].to_numpy(float)
     for frame in sorted(rows):
@@ -141,8 +145,12 @@ def person_kits(dets: pd.DataFrame, looks: np.ndarray) -> np.ndarray:
     """Kit number of each person, or -1 when in doubt.
 
     Clearly visible, upright people teach what each kit looks like as a whole,
-    which then recognises players who bend, kneel or push.
+    which then recognises players who bend, kneel or push. A `KitReader` run
+    before tracking leaves its own answers in the columns ROLE_CHANCES.
     """
+    if set(ROLE_CHANCES) <= set(dets.columns):
+        chance = dets[ROLE_CHANCES].to_numpy(float)
+        return np.where(chance.max(axis=1) >= READER_CERTAINTY, chance.argmax(axis=1), -1)
     kits = shirt_kits(looks)
     tall = (dets.y2 - dets.y1) > 1.9 * (dets.x2 - dets.x1)
     # Scaled so that the default penalty still allows confident answers.

@@ -5,6 +5,8 @@ place of the number in the box is known, so its slower text detector is not used
 """
 
 import re
+from importlib.util import find_spec
+from pathlib import Path
 
 import cv2
 import numpy as np
@@ -25,8 +27,25 @@ class NumberReader:
             from rapidocr_onnxruntime import RapidOCR
         except ImportError:
             self._recognise = None
-        else:
-            self._recognise = RapidOCR(intra_op_num_threads=threads).text_rec
+            return
+        self._recognise = RapidOCR(intra_op_num_threads=threads).text_rec
+        try:
+            import openvino
+        except ImportError:
+            return
+        # The same network and answers, more than twice as fast.
+        models = Path(find_spec("rapidocr_onnxruntime").origin).parent / "models"
+        network = openvino.Core().compile_model(
+            next(models.glob("*_rec_*.onnx")),
+            "CPU",
+            {
+                "INFERENCE_NUM_THREADS": threads,
+                "NUM_STREAMS": 1,
+                "ENABLE_CPU_PINNING": False,  # or parallel clips share one core
+                "INFERENCE_PRECISION_HINT": "f32",
+            },
+        )
+        self._recognise.session = lambda batch: [network(batch)[0]]
 
     def read(self, image, boxes, confidence):
         numbers, scores = np.full(len(boxes), -1.0), np.zeros(len(boxes))
