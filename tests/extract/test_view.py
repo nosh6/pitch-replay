@@ -1,4 +1,5 @@
 import numpy as np
+import pandas as pd
 import pytest
 from pitch_replay.extract.homography import project
 from test_pipeline import setup  # noqa: F401  (pytest fixture)
@@ -48,6 +49,13 @@ def test_pipeline_publishes_and_caches_view(setup):
     clip = run_extract(video, out, cfg)
     assert len(clip.view) == sum(clip.usable(f) for f in range(clip.meta.n_frames))
     assert (out / "view.parquet").exists()
+    # The web player needs the raw detections and the image-to-pitch mapping.
+    assert len(pd.read_parquet(out / "detections.parquet"))
+    mapping = pd.read_parquet(out / "mapping.parquet")
+    assert list(mapping.frame) == [
+        f for f in range(clip.meta.n_frames) if clip.usable(f)
+    ]
+    assert all(len(h) == 9 for h in mapping.image_to_pitch)
     loaded = load_clip(out)
     np.testing.assert_allclose(clip.visible_polygon(0), loaded.visible_polygon(0))
 

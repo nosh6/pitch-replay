@@ -11,7 +11,7 @@
 - Per-half attacking direction in the tracking format.
 - Zone overload measurements within the visible area.
 - Pressure on the ball carrier with explicit visibility limits.
-- A web viewer over the same tracking format.
+- The browser player without footage, for tracking data that has no video.
 
 Assisted calibration and visible-track measurements remain supported while
 these are developed. None of the items above are claimed as current features.

@@ -95,6 +95,12 @@ IDs are final stitched identities, and ball uses ID 0. It is used only for
 source annotation, contains measured boxes only, and is not needed by the
 viewer or statistics.
 
+Optional `detections.parquet` holds every raw detection before tracking
+(`frame, x1, y1, x2, y2, confidence, cls`), including those later rejected.
+Optional `mapping.parquet` has one row per usable frame: `frame`, `image_to_pitch`
+(nine floats, a row-major homography from source pixels to pitch metres) and
+`error_m` (NaN when unknown). Only the browser player reads these two tables.
+
 
 Team `colour` records the measured kit colour, not a guaranteed legible display
 colour. The renderer/annotator derive matching display colours with contrast

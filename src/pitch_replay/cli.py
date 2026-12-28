@@ -18,6 +18,7 @@ from .stats import summary
 from .synthetic import synthetic_clip
 from .tracking import load_clip, save_clip
 from .viewer import run_viewer
+from .web import LANGUAGES, write_player
 
 
 class _Parser(argparse.ArgumentParser):
@@ -75,6 +76,13 @@ def _parser():
             p.add_argument("--shape", action="store_true")
             p.add_argument("--heatmap", choices=("home", "away"))
             p.add_argument("--no-hud", action="store_true")
+
+    web = sub.add_parser("web", help="write a browser player with detections drawn")
+    web.add_argument("folder", type=Path)
+    web.add_argument("-o", type=Path, required=True)
+    web.add_argument("--video", type=Path, help="source footage, if it moved")
+    web.add_argument("--title", help="default: the video's file name")
+    web.add_argument("--lang", choices=LANGUAGES, default="en")
 
     for command in ("calibrate", "extract"):
         p = sub.add_parser(command)
@@ -217,6 +225,16 @@ def main(argv: list[str] | None = None) -> int:
             )
         elif args.command in ("calibrate", "extract"):
             _extract_command(args)
+        elif args.command == "web":
+            page = write_player(
+                load_clip(args.folder),
+                args.o,
+                args.video,
+                args.title,
+                args.lang,
+                lambda stage: print(stage, flush=True),
+            )
+            print(f"Open {page}")
         else:
             dimensions = (
                 _size(args.size or ("3840x1080" if args.side_by_side else "1920x1080"))

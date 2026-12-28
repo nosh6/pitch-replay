@@ -27,6 +27,15 @@ from .teams import track_colours, assign_roles
 from .cleanup import stitch_tracks, clean_tracks
 from .ball import select_ball
 
+ARTIFACTS = (
+    "match.json",
+    "frames.parquet",
+    "boxes.parquet",
+    "view.parquet",
+    "detections.parquet",
+    "mapping.parquet",
+)
+
 
 @dataclass
 class ExtractConfig:
@@ -459,6 +468,18 @@ def run_extract(
             boxes.sort_values(["frame", "track_id"]).to_parquet(
                 staging / "boxes.parquet", index=False
             )
+            # Everything the detector reported, including what was later rejected.
+            dets.to_parquet(staging / "detections.parquet", index=False)
+            pd.DataFrame(
+                [
+                    (f, m.H.astype(float).ravel(), m.error_m)
+                    for f, m in enumerate(mappings)
+                    if m.usable
+                ],
+                columns=["frame", "image_to_pitch", "error_m"],
+            ).astype({"frame": "int32"}).to_parquet(
+                staging / "mapping.parquet", index=False
+            )
 
         def assemble():
             with tempfile.TemporaryDirectory(prefix=".assemble-", dir=out_dir) as temp:
@@ -531,14 +552,13 @@ def _map_assisted_window(mapper, reader, shots, tracks):
 def _publish_artifacts(staging, out_dir):
     """Stage serialization first; restore the previous bundle if publication fails.
 
-    Readers should wait for extraction to finish. Three-file replacement cannot
+    Readers should wait for extraction to finish. Multi-file replacement cannot
     be atomic against a concurrent reader or process kill on every platform.
     """
-    names = ("match.json", "frames.parquet", "boxes.parquet", "view.parquet")
     backup = Path(tempfile.mkdtemp(prefix=".previous-extract-", dir=out_dir))
     existed = set()
     try:
-        for name in names:
+        for name in ARTIFACTS:
             if (out_dir / name).exists():
                 shutil.copy2(out_dir / name, backup / name)
                 existed.add(name)
@@ -547,7 +567,7 @@ def _publish_artifacts(staging, out_dir):
         raise
     (backup / "manifest.json").write_text(json.dumps({"existed": sorted(existed)}))
     try:
-        for name in names:
+        for name in ARTIFACTS:
             if (staging / name).exists():
                 (staging / name).replace(out_dir / name)
             else:
@@ -563,7 +583,7 @@ def _publish_artifacts(staging, out_dir):
         # Rename, rather than re-serialize/copy, the preserved complete files.
         # If restoration is interrupted the remaining backups survive staging
         # cleanup and are discoverable on the next run.
-        for name in names:
+        for name in ARTIFACTS:
             if name in existed:
                 (backup / name).replace(out_dir / name)
             else:
@@ -586,7 +606,7 @@ def _recover_artifacts(out_dir):
             shutil.rmtree(backup)
             continue
         existed = set(state["existed"])
-        for name in ("match.json", "frames.parquet", "boxes.parquet", "view.parquet"):
+        for name in ARTIFACTS:
             if (backup / name).exists():
                 (backup / name).replace(Path(out_dir) / name)
             elif name not in existed:

@@ -169,12 +169,13 @@ cache. The final report gives usable frames, people tracks, ball frames, the
 mean **finite** error and usable frames whose error is unknown. `report.json`
 also contains seconds per stage; it is diagnostic, not the tracking contract.
 
-The output is `match.json`, `frames.parquet`, `boxes.parquet`. Serialization
+The output is `match.json`, `frames.parquet`, `boxes.parquet`, `view.parquet`,
+`detections.parquet` and `mapping.parquet`. Serialization
 finishes in staging before any output replacement. Publication keeps backups
 outside disposable staging, restores them by rename on failure and retains
 backups if restoration fails. A later extract recovers interrupted backups.
 Caught errors and normal process exit preserve the last completed bundle.
-Three-file replacement is not atomic for concurrent readers or a hard process
+Multi-file replacement is not atomic for concurrent readers or a hard process
 kill; wait for extraction to finish. Source metadata records the local path
 and source time offset; `--video PATH` overrides a moved source for rendering.
 

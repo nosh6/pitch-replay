@@ -1,0 +1,474 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Detection player</title>
+<style>
+:root { color-scheme: dark; --ground: #0d2b20; --deep: #071a13; --chalk: #f3f7ef; --soft: #a9c2b2; --rule: #2a4d3d; }
+* { box-sizing: border-box; min-width: 0; }
+body { margin: 0; background: var(--ground); color: var(--chalk); font: 16px/1.5 "Avenir Next", "Segoe UI", Roboto, "Helvetica Neue", sans-serif; }
+header, main, footer { max-width: 1720px; margin-inline: auto; padding-inline: clamp(16px, 2vw, 32px); }
+header { padding-block: 16px 12px; }
+h1 { margin: 0; font-size: clamp(22px, 2.4vw, 32px); line-height: 1.1; font-weight: 700; }
+h2 { margin: 0 0 8px; font-size: 16px; font-weight: 600; }
+p { margin: 0; }
+#stage { display: grid; grid-template-columns: minmax(0, 1fr) clamp(240px, 23vw, 380px); background: var(--deep); }
+#picture { position: relative; background: #000; aspect-ratio: 16 / 9; overflow: hidden; }
+#picture video, #picture canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+#overlay { cursor: pointer; }
+#wait { position: absolute; inset: 0; display: grid; place-content: center; background: var(--deep); text-align: center; padding: 16px; }
+#wait[hidden] { display: none; }
+#above { position: relative; }
+#map { position: absolute; inset: 0; width: 100%; height: 100%; cursor: pointer; }
+#bar { grid-column: 1 / -1; padding: 10px 12px 12px; }
+#track { position: relative; height: 72px; touch-action: none; cursor: ew-resize; border-radius: 4px; }
+#track canvas { width: 100%; height: 100%; display: block; }
+#track:focus-visible, button:focus-visible, select:focus-visible, input:focus-visible, canvas:focus-visible { outline: 2px solid var(--chalk); outline-offset: 2px; }
+#controls { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 10px; }
+button, select { min-height: 44px; min-width: 44px; padding: 0 14px; font: inherit; color: var(--chalk); background: #17402f; border: 0; border-radius: 6px; cursor: pointer; }
+button:hover, select:hover { background: #20543f; }
+#play { min-width: 104px; background: var(--chalk); color: var(--deep); font-weight: 600; }
+#clock { margin-inline: 8px; font-variant-numeric: tabular-nums; }
+#full { margin-inline-start: auto; }
+#stage:fullscreen { grid-template-rows: minmax(0, 1fr) auto; height: 100%; }
+#stage:fullscreen #picture { aspect-ratio: auto; }
+#below { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 24px clamp(24px, 4vw, 64px); padding-block: 24px; }
+#counts { display: grid; gap: 2px; margin: 0; }
+#counts div { display: grid; grid-template-columns: 14px 2.2em 1fr; align-items: baseline; gap: 10px; }
+#counts i { width: 14px; height: 14px; border-radius: 50%; align-self: center; }
+#counts b { font-size: 26px; line-height: 1.3; text-align: end; font-variant-numeric: tabular-nums; }
+#layers label { display: flex; align-items: center; gap: 12px; min-height: 40px; cursor: pointer; }
+#layers input { width: 20px; height: 20px; margin: 0; accent-color: var(--chalk); flex: none; }
+#layers label[hidden] { display: none; }
+.soft { color: var(--soft); font-size: 15px; }
+#selected p + p { margin-top: 4px; }
+#selected button { margin-top: 12px; }
+footer { padding-block: 16px 32px; border-top: 1px solid var(--rule); }
+@media (max-width: 900px) {
+  #stage { grid-template-columns: minmax(0, 1fr); }
+  main { padding-inline: 0; }
+  #above { height: 340px; order: 3; }
+  #below { grid-template-columns: minmax(0, 1fr); padding-inline: 16px; }
+  #track { height: 56px; }
+}
+@media (min-width: 560px) and (max-width: 900px) { #below { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+</style>
+</head>
+<body>
+<header><h1 id="title"></h1></header>
+<main>
+  <div id="stage">
+    <div id="picture">
+      <video id="video" muted playsinline preload="auto"></video>
+      <canvas id="overlay"></canvas>
+      <p id="wait" role="status"></p>
+    </div>
+    <div id="above"><canvas id="map" role="img"></canvas></div>
+    <div id="bar">
+      <div id="track" role="slider" tabindex="0" aria-valuemin="0"><canvas id="strip"></canvas></div>
+      <div id="controls">
+        <button id="play"></button>
+        <button id="back">−1</button>
+        <button id="next">+1</button>
+        <select id="speed">
+          <option value="0.1">0.1×</option><option value="0.25">0.25×</option>
+          <option value="0.5">0.5×</option><option value="1" selected>1×</option><option value="2">2×</option>
+        </select>
+        <span id="clock"></span>
+        <button id="full"></button>
+      </div>
+    </div>
+  </div>
+  <div id="below">
+    <section><h2 data-t="seen"></h2><div id="counts"></div></section>
+    <section id="layers"><h2 data-t="show"></h2></section>
+    <section id="selected" aria-live="polite"></section>
+  </div>
+</main>
+<footer class="soft"><p id="note"></p></footer>
+<script src="clip.js"></script>
+<script>
+{
+const C = window.CLIP;
+const TEXT = {
+  en: {
+    seen: "Seen in this frame", show: "Drawn on the footage", play: "Play", pause: "Pause",
+    back: "Previous frame", next: "Next frame", speed: "Playback speed", full: "Full screen", exit: "Exit full screen",
+    referee: "Officials", unknown: "Team unknown", ball: "Ball", none: "not found",
+    boxes: "Players and officials", ids: "Track numbers", lines: "Pitch lines", trails: "Paths, last 3 seconds",
+    rejected: "Discarded detections", person: "person?", ballQ: "ball?",
+    frame: (f, n) => `frame ${f} of ${n}`, timeline: "People detected over the clip",
+    map: "Pitch from above", pick: "Click a player to follow a track.",
+    trackTitle: id => `Track ${id}`, followed: (a, b) => `Tracked from ${a} s to ${b} s`,
+    conf: c => `Detected here, confidence ${c}%`, carried: "Not detected here: estimated position",
+    away: "Not in this frame", clear: "Stop following", start: "Go to its start",
+    load: p => `Loading video, ${p}`, broken: "The video could not be loaded.",
+    note: e => `Dashed ring: estimated position, nobody detected there in this frame.${e === null ? "" : ` Pitch lines are placed with an estimated average error of ${e} m.`} Keys: space plays, arrows move one frame, Shift and arrows one second.`,
+  },
+  fr: {
+    seen: "Vu sur cette image", show: "Dessiné sur la vidéo", play: "Lecture", pause: "Pause",
+    back: "Image précédente", next: "Image suivante", speed: "Vitesse de lecture", full: "Plein écran", exit: "Quitter le plein écran",
+    referee: "Arbitres", unknown: "Équipe inconnue", ball: "Ballon", none: "non trouvé",
+    boxes: "Joueurs et arbitres", ids: "Numéros de piste", lines: "Lignes du terrain", trails: "Trajets, 3 dernières secondes",
+    rejected: "Détections écartées", person: "personne ?", ballQ: "ballon ?",
+    frame: (f, n) => `image ${f} sur ${n}`, timeline: "Personnes détectées au fil de l’extrait",
+    map: "Terrain vu de dessus", pick: "Cliquez sur un joueur pour suivre sa piste.",
+    trackTitle: id => `Piste ${id}`, followed: (a, b) => `Suivie de ${a} s à ${b} s`,
+    conf: c => `Détecté ici, confiance ${c} %`, carried: "Non détecté ici : position estimée",
+    away: "Absent de cette image", clear: "Ne plus suivre", start: "Aller à son début",
+    load: p => `Chargement de la vidéo, ${p}`, broken: "La vidéo n’a pas pu être chargée.",
+    note: e => `Anneau pointillé : position estimée, personne n’a été détecté là sur cette image.${e === null ? "" : ` Les lignes du terrain sont placées avec une erreur moyenne estimée à ${num(e, 2)} m.`} Clavier : espace pour lire, flèches pour avancer d’une image, Maj et flèches d’une seconde.`,
+  },
+};
+const T = TEXT[C.lang] || TEXT.en;
+const num = (v, d) => v.toLocaleString(C.lang, { minimumFractionDigits: d, maximumFractionDigits: d });
+const $ = id => document.getElementById(id);
+const video = $("video"), overlay = $("overlay"), map = $("map"), strip = $("strip"), bar = $("track");
+const N = C.frames.length, last = N - 1;
+const ROLES = ["home", "away", "referee", "unknown"];
+const roleOf = id => C.roles[id] || "unknown";
+const nameOf = role => C.names[role] || T[role];
+const colourOf = id => C.colours[roleOf(id)];
+const on = { boxes: true, ids: true, lines: true, trails: false, rejected: false };
+let frame = 0, followed = null, ready = false;
+
+// Per-track frame ranges, per-frame positions and per-frame counts of boxes.
+const span = {}, where = C.frames.map(() => new Map());
+const counts = C.frames.map((f, i) => {
+  const c = { home: 0, away: 0, referee: 0, unknown: 0, ball: 0 };
+  for (const [id] of f.b) c[id === 0 ? "ball" : roleOf(id)]++;
+  for (const p of f.p) {
+    where[i].set(p[0], p);
+    (span[p[0]] ||= [i, i])[1] = i;
+  }
+  return c;
+});
+const people = counts.map(c => c.home + c.away + c.referee + c.unknown);
+const most = Math.max(1, ...people);
+
+document.documentElement.lang = C.lang;
+document.title = $("title").textContent = C.title;
+for (const e of document.querySelectorAll("[data-t]")) e.textContent = T[e.dataset.t];
+$("note").textContent = T.note(C.error_m);
+$("back").ariaLabel = $("back").title = T.back;
+$("next").ariaLabel = $("next").title = T.next;
+$("speed").ariaLabel = T.speed;
+$("full").textContent = T.full;
+$("full").hidden = !document.fullscreenEnabled;
+bar.ariaLabel = T.timeline; bar.ariaValueMax = last;
+map.ariaLabel = T.map;
+$("picture").style.aspectRatio = `${C.width} / ${C.height}`;
+
+const el = (tag, text, props = {}) => Object.assign(document.createElement(tag), { textContent: text }, props);
+const shown = ROLES.filter(r => r !== "unknown" || Object.values(C.roles).includes("unknown"));
+const cells = {};
+for (const role of [...shown, "ball"]) {
+  const row = el("div", ""), dot = el("i", "");
+  dot.style.background = C.colours[role];
+  row.append(dot, cells[role] = el("b", ""), el("span", nameOf(role)));
+  $("counts").append(row);
+}
+for (const key of Object.keys(on)) {
+  const row = el("label", ""), box = el("input", "", { type: "checkbox", id: `layer-${key}`, checked: on[key] });
+  const text = el("span", T[key]);
+  row.append(box, text);
+  row.hidden = key === "rejected" && !C.has_detections;
+  if (key === "rejected") cells.rejected = text;
+  box.onchange = () => { on[key] = box.checked; draw(); };
+  $("layers").append(row);
+}
+
+// Canvas at device resolution, drawn in the units given by the scale.
+function surface(canvas) {
+  const r = canvas.getBoundingClientRect(), d = window.devicePixelRatio || 1;
+  const w = Math.round(r.width * d), h = Math.round(r.height * d);
+  if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; }
+  const g = canvas.getContext("2d");
+  g.setTransform(d, 0, 0, d, 0, 0);
+  g.clearRect(0, 0, r.width, r.height);
+  return [g, r.width, r.height];
+}
+// Letterboxing in full screen: the picture is centred and keeps its shape.
+function fit(w, h) {
+  const s = Math.min(w / C.width, h / C.height);
+  return { s, x: (w - C.width * s) / 2, y: (h - C.height * s) / 2 };
+}
+function toImage(c, x, y) {
+  const w = c[6] * x + c[7] * y + c[8];
+  return w <= 1e-9 ? null : [(c[0] * x + c[1] * y + c[2]) / w, (c[3] * x + c[4] * y + c[5]) / w];
+}
+function path(g, points) {
+  let open = false;
+  g.beginPath();
+  for (const p of points) {
+    if (!p || Math.abs(p[0]) > 2e4 || Math.abs(p[1]) > 2e4) { open = false; continue; }
+    if (open) g.lineTo(p[0], p[1]); else g.moveTo(p[0], p[1]);
+    open = true;
+  }
+}
+// One point a metre, so a line crossing the horizon is cut where it leaves.
+const dense = line => line.flatMap(([x, y], i) => {
+  if (!i) return [[x, y]];
+  const [a, b] = line[i - 1], n = Math.max(1, Math.ceil(Math.hypot(x - a, y - b)));
+  return Array.from({ length: n }, (_, k) => [a + (x - a) * (k + 1) / n, b + (y - b) * (k + 1) / n]);
+});
+const LINES = [...C.lines.solid.map(l => [dense(l), 1]), ...C.lines.dashed.map(l => [dense(l), 0.55])];
+const trail = id => {
+  const points = [];
+  for (let f = Math.max(0, frame - Math.round(3 * C.fps)); f <= frame; f++) {
+    const p = where[f].get(id);
+    points.push(p ? [p[1], p[2]] : null);
+  }
+  return points;
+};
+function tag(g, text, x, y, colour, size) {
+  g.font = `600 ${size}px "Avenir Next", "Segoe UI", Roboto, sans-serif`;
+  const w = g.measureText(text).width + size * 0.7, h = size * 1.35;
+  g.fillStyle = colour;
+  g.beginPath(); g.roundRect(x - w / 2, y - h, w, h, 3); g.fill();
+  g.fillStyle = "#071a13"; g.textAlign = "center"; g.textBaseline = "middle";
+  g.fillText(text, x, y - h / 2 + 0.5);
+}
+const faded = id => followed !== null && followed !== id ? 0.35 : 1;
+
+function drawOverlay() {
+  const [g, w, h] = surface(overlay), v = fit(w, h), F = C.frames[frame];
+  const px = p => p && [v.x + p[0] * v.s, v.y + p[1] * v.s];
+  const size = Math.max(11, Math.min(15, w / 75));
+  g.save();
+  g.beginPath(); g.rect(v.x, v.y, C.width * v.s, C.height * v.s); g.clip();
+  g.lineJoin = "round";
+  if (on.lines && F.c) {
+    for (const [line, alpha] of LINES) {
+      path(g, line.map(([x, y]) => px(toImage(F.c, x, y))));
+      g.globalAlpha = alpha;
+      g.strokeStyle = "#071a13"; g.lineWidth = 4; g.stroke();
+      g.strokeStyle = "#ff3df2"; g.lineWidth = 1.75; g.stroke();
+    }
+    g.globalAlpha = 1;
+  }
+  if (F.c) for (const [id] of F.p) {
+    if (id === 0 || !(on.trails || id === followed)) continue;
+    path(g, trail(id).map(p => p && px(toImage(F.c, ...p))));
+    g.globalAlpha = faded(id); g.strokeStyle = colourOf(id); g.lineWidth = id === followed ? 3.5 : 2; g.stroke();
+  }
+  g.globalAlpha = 1;
+  if (on.rejected) for (const [x1, y1, x2, y2, conf, ball] of F.r) {
+    const [a, b] = px([x1, y1]), [c, d] = px([x2, y2]);
+    g.setLineDash([4, 3]); g.strokeStyle = "#fff"; g.lineWidth = 1.5; g.strokeRect(a, b, c - a, d - b); g.setLineDash([]);
+    tag(g, `${ball ? T.ballQ : T.person} ${conf} %`, (a + c) / 2, d + size * 1.35 + 2, "#fff", size - 1);
+  }
+  if (on.boxes) {
+    const boxed = new Set(F.b.map(b => b[0]));
+    if (F.c) for (const [id, x, y] of F.p) {
+      const p = boxed.has(id) || id === 0 ? null : px(toImage(F.c, x, y));
+      if (!p) continue;
+      g.globalAlpha = faded(id); g.strokeStyle = colourOf(id); g.lineWidth = 2; g.setLineDash([4, 3]);
+      g.beginPath(); g.ellipse(p[0], p[1], 26 * v.s, 9 * v.s, 0, 0, 7); g.stroke(); g.setLineDash([]);
+      if (on.ids) tag(g, id, p[0], p[1] - 12 * v.s, colourOf(id), size - 1);
+    }
+    for (const [id, x1, y1, x2, y2] of F.b) {
+      const [a, b] = px([x1, y1]), [c, d] = px([x2, y2]);
+      g.globalAlpha = faded(id);
+      g.beginPath(); g.roundRect(a, b, c - a, d - b, 3);
+      g.strokeStyle = "#071a13"; g.lineWidth = id === followed ? 6 : 4; g.stroke();
+      g.strokeStyle = colourOf(id); g.lineWidth = id === followed ? 4 : 2; g.stroke();
+      if (id === 0) tag(g, T.ball, (a + c) / 2, b - 2, C.colours.ball, size);
+      else if (on.ids) tag(g, id, (a + c) / 2, b - 2, colourOf(id), size);
+    }
+  }
+  g.restore();
+}
+
+// The map keeps to the part of the pitch the camera shows at some point.
+const area = (() => {
+  const [L, W] = C.pitch, xs = [];
+  for (const f of C.frames) if (f.v) for (let i = 0; i < f.v.length; i += 2) xs.push(f.v[i]);
+  let a = -L / 2, b = L / 2;
+  if (xs.length) {
+    a = Math.max(a, xs.reduce((m, x) => Math.min(m, x), Infinity) - 2);
+    b = Math.min(b, xs.reduce((m, x) => Math.max(m, x), -Infinity) + 2);
+  }
+  return [a, -W / 2 - 1.5, b, W / 2 + 1.5];
+})();
+function mapFit(w, h) {
+  const [a, b, c, d] = area, top = 40, s = Math.min((w - 24) / (c - a), (h - top - 12) / (d - b));
+  const x0 = (w - s * (c - a)) / 2, y0 = top + (h - top - 12 - s * (d - b)) / 2;
+  return { s, x0, y0, at: ([x, y]) => [x0 + (x - a) * s, y0 + (y - b) * s] };
+}
+function drawMap() {
+  const [g, w, h] = surface(map), F = C.frames[frame], m = mapFit(w, h), [a, b, c, d] = area;
+  g.font = '600 15px "Avenir Next", "Segoe UI", Roboto, sans-serif';
+  g.fillStyle = "#f3f7ef"; g.textBaseline = "middle"; g.textAlign = "start"; g.fillText(T.map, 14, 22);
+  g.save();
+  g.beginPath(); g.rect(m.x0, m.y0, (c - a) * m.s, (d - b) * m.s); g.clip();
+  g.fillStyle = "#17402f"; g.fillRect(0, 0, w, h);
+  if (F.v) {
+    g.beginPath();
+    for (let i = 0; i < F.v.length; i += 2) g.lineTo(...m.at([F.v[i], F.v[i + 1]]));
+    g.fillStyle = "#2f7a55"; g.fill();
+  }
+  g.lineWidth = 1.25; g.strokeStyle = "#f3f7ef";
+  for (const [line, alpha] of LINES) { g.globalAlpha = alpha * 0.7; path(g, line.map(m.at)); g.stroke(); }
+  const radius = Math.max(4, Math.min(9, m.s * 0.8));
+  for (const [id, x, y, seen] of F.p) {
+    const [px, py] = m.at([x, y]);
+    g.globalAlpha = faded(id); g.strokeStyle = g.fillStyle = colourOf(id);
+    if (id === 0) g.strokeStyle = g.fillStyle = C.colours.ball;
+    else if (on.trails || id === followed) { g.lineWidth = 1.75; path(g, trail(id).map(p => p && m.at(p))); g.stroke(); }
+    g.beginPath(); g.arc(px, py, id === followed ? radius + 2 : radius, 0, 7);
+    if (seen) { g.fill(); g.lineWidth = 1; g.strokeStyle = "#071a13"; g.stroke(); }
+    else { g.lineWidth = 1.75; g.setLineDash([3, 2]); g.stroke(); g.setLineDash([]); }
+  }
+  g.restore();
+}
+
+function drawStrip() {
+  const [g, w, h] = surface(strip), x = f => f / Math.max(1, last) * w, low = h - 4;
+  g.fillStyle = "#0d2b20"; g.fillRect(0, 0, w, h);
+  let base = new Array(N).fill(0);
+  for (const role of ROLES) {
+    const top = base.map((v, f) => v + counts[f][role]), y = v => low - v / most * (h - 24);
+    g.beginPath();
+    top.forEach((v, f) => g.lineTo(x(f), y(v)));
+    for (let f = last; f >= 0; f--) g.lineTo(x(f), y(base[f]));
+    g.fillStyle = C.colours[role]; g.globalAlpha = 0.8; g.fill();
+    base = top;
+  }
+  g.globalAlpha = 1;
+  if (followed !== null && span[followed]) {
+    const [a, b] = span[followed];
+    g.fillStyle = "#f3f7ef"; g.fillRect(x(a), h - 4, Math.max(2, x(b) - x(a)), 4);
+  }
+  g.fillStyle = "#f3f7ef"; g.fillRect(Math.min(w - 2, x(frame)), 0, 2, h);
+  g.font = '13px "Avenir Next", "Segoe UI", Roboto, sans-serif'; g.textBaseline = "top"; g.textAlign = "start";
+  g.fillText(T.timeline, 6, 3);
+}
+
+function drawPanel() {
+  const c = counts[frame];
+  for (const role of shown) cells[role].textContent = c[role];
+  cells.ball.textContent = c.ball || "–";
+  cells.ball.nextSibling.textContent = c.ball ? T.ball : `${T.ball}, ${T.none}`;
+  cells.rejected.textContent = `${T.rejected} (${C.frames[frame].r.length})`;
+  $("clock").textContent = `${num(frame / C.fps, 2)} s, ${T.frame(frame + 1, N)}`;
+  $("play").textContent = video.paused ? T.play : T.pause;
+  bar.ariaValueNow = frame; bar.ariaValueText = $("clock").textContent;
+  const p = where[frame].get(followed);
+  if (followed !== null) $("state").textContent = !p ? T.away : p[3] ? T.conf(p[4]) : T.carried;
+}
+function follow(id) {
+  followed = id;
+  const box = $("selected");
+  if (id === null) box.replaceChildren(el("h2", T.trackTitle("")), el("p", T.pick, { className: "soft" }));
+  else {
+    const [a, b] = span[id];
+    box.replaceChildren(
+      el("h2", T.trackTitle(id)), el("p", nameOf(roleOf(id))),
+      el("p", T.followed(num(a / C.fps, 1), num(b / C.fps, 1)), { className: "soft" }),
+      el("p", "", { id: "state", className: "soft" }),
+      el("button", T.start, { onclick: () => seek(a) }), " ",
+      el("button", T.clear, { onclick: () => follow(null) }));
+  }
+  draw();
+}
+function draw() { drawOverlay(); drawMap(); drawStrip(); drawPanel(); }
+
+// Aim for the middle of a frame: its edges can round to a neighbour.
+function seek(f) {
+  frame = Math.max(0, Math.min(last, f));
+  if (ready) video.currentTime = (frame + 0.5) / C.fps;
+  draw();
+}
+const step = n => { video.pause(); seek(frame + n); };
+const toggle = () => {
+  if (!ready) return;
+  if (!video.paused) return video.pause();
+  if (frame >= last) seek(0);
+  video.play().catch(() => {});
+};
+// Draw what is on screen: the browser reports the time of each frame it shows.
+const show = time => {
+  const f = Math.max(0, Math.min(last, time));
+  if (f !== frame) { frame = f; draw(); }
+};
+if (video.requestVideoFrameCallback) {
+  const tick = (_, m) => { if (!video.seeking) show(Math.round(m.mediaTime * C.fps)); video.requestVideoFrameCallback(tick); };
+  video.requestVideoFrameCallback(tick);
+} else {
+  const tick = () => { if (!video.paused) show(Math.floor(video.currentTime * C.fps + 0.01)); requestAnimationFrame(tick); };
+  tick();
+}
+
+$("play").onclick = toggle;
+$("back").onclick = () => step(-1);
+$("next").onclick = () => step(1);
+$("speed").onchange = e => { video.playbackRate = +e.target.value; };
+$("full").onclick = () => (document.fullscreenElement ? document.exitFullscreen() : $("stage").requestFullscreen()).catch(() => {});
+document.addEventListener("fullscreenchange", () => { $("full").textContent = document.fullscreenElement ? T.exit : T.full; });
+for (const e of ["play", "pause", "ended"]) video.addEventListener(e, drawPanel);
+addEventListener("keydown", e => {
+  if (e.target.matches("select") || e.metaKey || e.ctrlKey || e.altKey) return;
+  const jump = e.shiftKey ? Math.round(C.fps) : 1;
+  if (e.key === "ArrowLeft") step(-jump);
+  else if (e.key === "ArrowRight") step(jump);
+  else if (e.key === " " && !e.target.matches("button, input")) toggle();
+  else return;
+  e.preventDefault();
+});
+const scrub = e => {
+  const r = bar.getBoundingClientRect();
+  seek(Math.round((e.clientX - r.left) / r.width * last));
+};
+bar.onpointerdown = e => { bar.setPointerCapture(e.pointerId); video.pause(); scrub(e); };
+bar.onpointermove = e => { if (bar.hasPointerCapture(e.pointerId)) scrub(e); };
+overlay.onclick = e => {
+  const r = overlay.getBoundingClientRect(), v = fit(r.width, r.height);
+  const x = (e.clientX - r.left - v.x) / v.s, y = (e.clientY - r.top - v.y) / v.s;
+  const hits = C.frames[frame].b.filter(([id, a, b, c, d]) => id && x >= a && x <= c && y >= b && y <= d);
+  // Where boxes overlap, take the one whose centre is nearest.
+  hits.sort((p, q) => Math.hypot(x - (p[1] + p[3]) / 2, y - (p[2] + p[4]) / 2) - Math.hypot(x - (q[1] + q[3]) / 2, y - (q[2] + q[4]) / 2));
+  follow(hits.length ? hits[0][0] : null);
+};
+map.onclick = e => {
+  const r = map.getBoundingClientRect(), m = mapFit(r.width, r.height);
+  let best = null, near = 16;
+  for (const [id, x, y] of C.frames[frame].p) {
+    const [a, b] = m.at([x, y]), d = Math.hypot(e.clientX - r.left - a, e.clientY - r.top - b);
+    if (id && d < near) { best = id; near = d; }
+  }
+  follow(best);
+};
+const resize = new ResizeObserver(draw);
+for (const c of [overlay, map, strip]) resize.observe(c);
+follow(null);
+
+// Served pages fetch the whole file first: seeking then needs no range requests.
+const wait = $("wait");
+const start = src => {
+  video.onloadeddata = () => { ready = true; wait.hidden = true; seek(frame); };
+  video.onerror = () => { wait.hidden = false; wait.textContent = T.broken; };
+  video.src = src;
+};
+wait.textContent = T.load("0 %");
+if (location.protocol === "file:") start("video.mp4");
+else (async () => {
+  try {
+    const answer = await fetch("video.mp4");
+    if (!answer.ok) throw new Error(answer.status);
+    const total = +answer.headers.get("content-length"), parts = [];
+    let got = 0;
+    for (const reader = answer.body.getReader(); ;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      parts.push(value); got += value.length;
+      wait.textContent = T.load(total >= got ? `${Math.round(got / total * 100)} %` : `${num(got / 1e6, 1)} MB`);
+    }
+    start(URL.createObjectURL(new Blob(parts, { type: "video/mp4" })));
+  } catch { start("video.mp4"); }
+})();
+}
+</script>
+</body>
+</html>
