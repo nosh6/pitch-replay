@@ -317,14 +317,16 @@ def _online(frames, groups, boxes, confidence, points, looks, kits, fps):
             )
             worn = np.array([[live[k].kit] for k in free])
             seen = kits[chosen][None]
+            same = (worn >= 0) & (worn == seen)
             cost = _pair_cost(
                 expected,
                 gap,
                 points[chosen][None],
                 colour,
                 shirt,
-                _clash(worn, seen),
-                (worn >= 0) & (worn == seen),
+                # Once lost from view, only a clear kit tells who came back.
+                _clash(worn, seen) | (~same & (gap > STILL_GAP_S)),
+                same,
             )
             cost = cost + UNSURE_KIT * ((worn >= 0) & (seen < 0))
             overlap = _overlap(np.array([live[k].box for k in free]), boxes[chosen])
