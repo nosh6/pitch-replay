@@ -324,6 +324,7 @@ def assemble(
     camera, every = load_camera(setup.scan.camera), setup.scan.every
     with VideoReader(video) as reader:
         fps = reader.info.fps
+    poses = poses.loc[poses.source >= setup.from_s * fps].reset_index(drop=True)
     shots = split_shots(find_shots(poses, every, fps), fps, every, setup.max_clip_s)
     if only is not None:
         shots = [s for s in shots if only[0] <= s[0] / fps < only[1]]
@@ -420,6 +421,7 @@ class MatchSetup:
     home_attacks: str | None = None
     stock_ball: bool = False
     max_clip_s: float | None = 40.0
+    from_s: float = 0.0  # what comes before is unusable
     events: Path | None = None
     phases: Path | None = None
 
@@ -454,6 +456,7 @@ class MatchSetup:
                 data.get("home_attacks"),
                 bool(data.get("stock_ball", False)),
                 data.get("max_clip_s", 40.0),
+                float(data.get("from_s", 0.0)),
                 file("events"),
                 file("phases"),
             )

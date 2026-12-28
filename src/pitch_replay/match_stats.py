@@ -19,6 +19,7 @@ TEAMS = ("home", "away")
 PLAY_RADIUS_M = 6.0
 MIN_VISIBLE = 8  # players needed to say where play is
 ACTIVE_MPS = 1.3  # median speed that separates play from stoppages
+STILL_MPS = 0.4  # position noise alone reaches 0.2 m/s on a motionless player
 HIGH_SPEED_MPS = 5.5
 SPRINT_MPS = 7.0
 ENTRY_MIN_S = 2.0
@@ -131,7 +132,9 @@ def running(clips) -> dict:
         minutes = sum(p.duration.sum() for p in tables) / 60
         if not minutes:
             continue
-        metres = sum((p.speed_mps * p.duration).sum() for p in tables)
+        metres = sum(
+            (p.speed_mps * p.duration)[p.speed_mps >= STILL_MPS].sum() for p in tables
+        )
         fast = sum(
             (p.speed_mps * p.duration)[p.speed_mps >= HIGH_SPEED_MPS].sum()
             for p in tables

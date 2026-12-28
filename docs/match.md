@@ -42,6 +42,7 @@ Paths are relative to the file itself.
 | `kits` | CIELAB torso colour of `home` and `away`, valid for the whole match |
 | `kit_weights` | network made by `match kits`; without it, the colours decide |
 | `names`, `half_time_s`, `home_attacks` | team names, half-time, and direction before it |
+| `from_s` | ignore the video before this moment |
 | `max_clip_s` | longest clip; a longer shot is cut into equal parts |
 | `events`, `phases` | optional hand-coded CSV files, in seconds of the video |
 
