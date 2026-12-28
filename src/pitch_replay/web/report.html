@@ -72,6 +72,8 @@ li { margin-top: 6px; }
 /*DATA*/
 </script>
 <script>
+// French elision: d'Agen, de Massy.
+const of = n => /^[aeiouyàâéèêëîïôöùûüh]/i.test(n) ? `d'${n}` : `de ${n}`;
 {
 const { stats: S, title, intro, lang } = window.REPORT;
 const [H, A] = [S.teams.home, S.teams.away];
@@ -100,7 +102,7 @@ const T = {
   },
   fr: {
     intro: "Où s'est joué le match, minute après minute, mesuré sur les images.",
-    left: n => `Camp de ${n}`, half: "Mi-temps", first: "1re mi-temps", second: "2e mi-temps",
+    left: n => `Camp ${of(n)}`, half: "Mi-temps", first: "1re mi-temps", second: "2e mi-temps",
     filmed: "minutes analysées", moving: "minutes de jeu en mouvement", entry: n => `entrées dans les 22 pour ${n}`, per: n => `points par entrée, ${n}`,
     territory: "Occupation", territoryNote: "Part du jeu en mouvement passée dans le camp adverse.",
     entries: "Entrées dans les 22 mètres", entriesNote: "Une entrée compte pour l'équipe qui attaque cette ligne. Les points sont ceux marqués pendant l'entrée ou juste après.",
@@ -118,7 +120,7 @@ const T = {
       "Les joueurs ne sont pas identifiés, et rien ne dit qui portait le ballon.",
     ],
     events: { try: "Essai", conversion: "Transformation", penalty_goal: "Pénalité", drop_goal: "Drop", penalty_try: "Essai de pénalité" },
-    where: (m, n) => `${m} m dans le camp de ${n}`,
+    where: (m, n) => `${m} m dans le camp ${of(n)}`,
   },
 }[lang];
 const VALUE = { try: 5, penalty_try: 7, conversion: 2, penalty_goal: 3, drop_goal: 3 };
