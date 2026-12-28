@@ -14,6 +14,7 @@ import pandas as pd
 
 from ..colours import _rgb, display_colours
 from ..sports import markings
+from ..stats import smoothed_speed
 from ..tracking import Clip
 
 LANGUAGES = ("en", "fr")
@@ -21,6 +22,9 @@ REFEREE_COLOUR = "#FF6B8B"
 # Black, grey and white kits give markers that vanish on footage.
 NEUTRAL_KITS = {"home": "#4CC9FF", "away": "#FFB01F"}
 NEUTRAL_SATURATION = 0.2
+# Longer than the 0.6 s used for statistics: boxes that merge in a scrum make a
+# foot point jump, which reads as a false burst over a shorter window.
+SPEED_WINDOW_S = 1.0
 
 
 def overlay_colours(clip: Clip) -> dict[str, str]:
@@ -84,6 +88,11 @@ def player_data(clip: Clip, width: int, height: int, title: str, lang: str) -> d
         frames[r.frame]["b"].append(
             [int(r.track_id), *map(round, (r.x1, r.y1, r.x2, r.y2))]
         )
+    speeds = {
+        (r.frame, r.track_id): round(r.speed_mps * 3.6, 1)
+        for r in smoothed_speed(clip, SPEED_WINDOW_S).itertuples()
+        if np.isfinite(r.speed_mps)
+    }
     for r in clip.frames.itertuples():
         frames[r.frame]["p"].append(
             [
@@ -92,6 +101,7 @@ def player_data(clip: Clip, width: int, height: int, title: str, lang: str) -> d
                 round(r.y, 2),
                 int(r.observed),
                 round(r.confidence * 100) if np.isfinite(r.confidence) else None,
+                speeds.get((r.frame, r.track_id)),
             ]
         )
     for frame, rows in _rejected(detections, boxes).items():

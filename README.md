@@ -128,7 +128,9 @@ uv run --no-editable pitch-replay web build/tracking -o build/player --title "My
 `web` turns an extracted folder into a page that plays the footage with what the
 extraction saw drawn over it: boxes and track numbers, pitch lines, paths, a map
 from above, and the detections that were discarded. Open `build/player/index.html`;
-no server is needed. Click a player to follow a track. Space plays, the arrows move
+no server is needed. Click a player to follow a
+track, and a second one to measure the distance between them as the clip plays.
+Speeds are one-second averages, and are left out where a track is interrupted. Space plays, the arrows move
 one frame, and Shift with the arrows moves one second. `--lang fr` gives a French
 page and `--video PATH` points to footage that moved. The folder holds a re-encoded
 copy of the footage without sound, so share it only if you may share the footage.

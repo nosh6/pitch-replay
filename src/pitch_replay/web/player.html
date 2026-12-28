@@ -44,6 +44,10 @@ button:hover, select:hover { background: #20543f; }
 .soft { color: var(--soft); font-size: 15px; }
 #selected p + p { margin-top: 4px; }
 #selected button { margin-top: 12px; }
+#pair { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
+#gap { font-size: 40px; line-height: 1.1; font-weight: 700; font-variant-numeric: tabular-nums; }
+#sure { min-height: 1.5em; }
+#length { margin-left: 32px; }
 footer { padding-block: 16px 32px; border-top: 1px solid var(--rule); }
 @media (max-width: 900px) {
   #stage { grid-template-columns: minmax(0, 1fr); }
@@ -83,7 +87,7 @@ footer { padding-block: 16px 32px; border-top: 1px solid var(--rule); }
   <div id="below">
     <section><h2 data-t="seen"></h2><div id="counts"></div></section>
     <section id="layers"><h2 data-t="show"></h2></section>
-    <section id="selected" aria-live="polite"></section>
+    <section id="selected"></section>
   </div>
 </main>
 <footer class="soft"><p id="note"></p></footer>
@@ -96,29 +100,33 @@ const TEXT = {
     seen: "Seen in this frame", show: "Drawn on the footage", play: "Play", pause: "Pause",
     back: "Previous frame", next: "Next frame", speed: "Playback speed", full: "Full screen", exit: "Exit full screen",
     referee: "Officials", unknown: "Team unknown", ball: "Ball", none: "not found",
-    boxes: "Players and officials", ids: "Track numbers", lines: "Pitch lines", trails: "Paths, last 3 seconds",
+    boxes: "Players and officials", ids: "Track numbers", lines: "Pitch lines", trails: "Paths", speeds: "Speeds from 2 km/h", length: "Path length", all: "whole clip",
     rejected: "Discarded detections", person: "person?", ballQ: "ball?",
     frame: (f, n) => `frame ${f} of ${n}`, timeline: "People detected over the clip",
-    map: "Pitch from above", pick: "Click a player to follow a track.",
+    map: "Pitch from above", pick: "Click a player to follow a track, then a second one to measure the distance between them.",
+    second: "Click another player to measure the distance.", gap: "Distance", lost: "One of the two is not in this frame",
+    estimated: "At least one position is estimated", speed1: v => `Speed ${v} km/h`, noSpeed: "Speed not measurable here", top: v => `Top speed ${v} km/h`,
     trackTitle: id => `Track ${id}`, followed: (a, b) => `Tracked from ${a} s to ${b} s`,
     conf: c => `Detected here, confidence ${c}%`, carried: "Not detected here: estimated position",
     away: "Not in this frame", clear: "Stop following", start: "Go to its start",
     load: p => `Loading video, ${p}`, broken: "The video could not be loaded.",
-    note: e => `Dashed ring: estimated position, nobody detected there in this frame.${e === null ? "" : ` Pitch lines are placed with an estimated average error of ${e} m.`} Keys: space plays, arrows move one frame, Shift and arrows one second.`,
+    note: e => `Dashed ring: estimated position, nobody detected there in this frame. Speeds are averaged over one second; paths and distances are smoothed over half a second.${e === null ? "" : ` Pitch lines are placed with an estimated average error of ${e} m.`} Keys: space plays, arrows move one frame, Shift and arrows one second.`,
   },
   fr: {
     seen: "Vu sur cette image", show: "Dessiné sur la vidéo", play: "Lecture", pause: "Pause",
     back: "Image précédente", next: "Image suivante", speed: "Vitesse de lecture", full: "Plein écran", exit: "Quitter le plein écran",
     referee: "Arbitres", unknown: "Équipe inconnue", ball: "Ballon", none: "non trouvé",
-    boxes: "Joueurs et arbitres", ids: "Numéros de piste", lines: "Lignes du terrain", trails: "Trajets, 3 dernières secondes",
+    boxes: "Joueurs et arbitres", ids: "Numéros de piste", lines: "Lignes du terrain", trails: "Trajectoires", speeds: "Vitesses, dès 2 km/h", length: "Durée des trajectoires", all: "tout l’extrait",
     rejected: "Détections écartées", person: "personne ?", ballQ: "ballon ?",
     frame: (f, n) => `image ${f} sur ${n}`, timeline: "Personnes détectées au fil de l’extrait",
-    map: "Terrain vu de dessus", pick: "Cliquez sur un joueur pour suivre sa piste.",
+    map: "Terrain vu de dessus", pick: "Cliquez sur un joueur pour suivre sa piste, puis sur un second pour mesurer la distance entre eux.",
+    second: "Cliquez sur un autre joueur pour mesurer la distance.", gap: "Distance", lost: "L’un des deux est absent de cette image",
+    estimated: "Au moins une position est estimée", speed1: v => `Vitesse ${v} km/h`, noSpeed: "Vitesse non mesurable ici", top: v => `Vitesse maximale ${v} km/h`,
     trackTitle: id => `Piste ${id}`, followed: (a, b) => `Suivie de ${a} s à ${b} s`,
     conf: c => `Détecté ici, confiance ${c} %`, carried: "Non détecté ici : position estimée",
     away: "Absent de cette image", clear: "Ne plus suivre", start: "Aller à son début",
     load: p => `Chargement de la vidéo, ${p}`, broken: "La vidéo n’a pas pu être chargée.",
-    note: e => `Anneau pointillé : position estimée, personne n’a été détecté là sur cette image.${e === null ? "" : ` Les lignes du terrain sont placées avec une erreur moyenne estimée à ${num(e, 2)} m.`} Clavier : espace pour lire, flèches pour avancer d’une image, Maj et flèches d’une seconde.`,
+    note: e => `Anneau pointillé : position estimée, personne n’a été détecté là sur cette image. Les vitesses sont des moyennes sur une seconde ; trajectoires et distances sont lissées sur une demi-seconde.${e === null ? "" : ` Les lignes du terrain sont placées avec une erreur moyenne estimée à ${num(e, 2)} m.`} Clavier : espace pour lire, flèches pour avancer d’une image, Maj et flèches d’une seconde.`,
   },
 };
 const T = TEXT[C.lang] || TEXT.en;
@@ -130,17 +138,18 @@ const ROLES = ["home", "away", "referee", "unknown"];
 const roleOf = id => C.roles[id] || "unknown";
 const nameOf = role => C.names[role] || T[role];
 const colourOf = id => C.colours[roleOf(id)];
-const on = { boxes: true, ids: true, lines: true, trails: false, rejected: false };
-let frame = 0, followed = null, ready = false;
+const on = { boxes: true, ids: true, lines: true, trails: true, speeds: true, rejected: false };
+let frame = 0, followed = null, other = null, seconds = 3, ready = false;
 
 // Per-track frame ranges, per-frame positions and per-frame counts of boxes.
-const span = {}, where = C.frames.map(() => new Map());
+const span = {}, top = {}, where = C.frames.map(() => new Map());
 const counts = C.frames.map((f, i) => {
   const c = { home: 0, away: 0, referee: 0, unknown: 0, ball: 0 };
   for (const [id] of f.b) c[id === 0 ? "ball" : roleOf(id)]++;
   for (const p of f.p) {
     where[i].set(p[0], p);
     (span[p[0]] ||= [i, i])[1] = i;
+    if (p[5] !== null) top[p[0]] = Math.max(top[p[0]] ?? 0, p[5]);
   }
   return c;
 });
@@ -177,6 +186,12 @@ for (const key of Object.keys(on)) {
   if (key === "rejected") cells.rejected = text;
   box.onchange = () => { on[key] = box.checked; draw(); };
   $("layers").append(row);
+  if (key === "trails") {
+    const menu = el("select", "", { id: "length", ariaLabel: T.length });
+    for (const [value, text] of [[3, "3 s"], [10, "10 s"], [Infinity, T.all]]) menu.append(new Option(text, value));
+    menu.onchange = () => { seconds = +menu.value; draw(); };
+    row.after(menu);
+  }
 }
 
 // Canvas at device resolution, drawn in the units given by the scale.
@@ -214,14 +229,43 @@ const dense = line => line.flatMap(([x, y], i) => {
   return Array.from({ length: n }, (_, k) => [a + (x - a) * (k + 1) / n, b + (y - b) * (k + 1) / n]);
 });
 const LINES = [...C.lines.solid.map(l => [dense(l), 1]), ...C.lines.dashed.map(l => [dense(l), 0.55])];
+// Foot points jitter with the boxes: average the half second around each one.
+const reach = Math.round(C.fps / 4), smooth = {};
+for (const id of Object.keys(span).map(Number)) {
+  const [a, b] = span[id];
+  smooth[id] = Array.from({ length: b - a + 1 }, (_, i) => {
+    if (!where[a + i].has(id)) return null;
+    let x = 0, y = 0, n = 0;
+    // The same reach on both sides, so that the ends do not lag.
+    const k = Math.min(reach, i, b - a - i);
+    for (let f = a + i - k; f <= a + i + k; f++) {
+      const p = where[f].get(id);
+      if (p) { x += p[1]; y += p[2]; n++; }
+    }
+    return [x / n, y / n];
+  });
+}
+const place = (id, f) => smooth[id]?.[f - span[id][0]] || null;
 const trail = id => {
   const points = [];
-  for (let f = Math.max(0, frame - Math.round(3 * C.fps)); f <= frame; f++) {
-    const p = where[f].get(id);
-    points.push(p ? [p[1], p[2]] : null);
-  }
+  for (let f = Math.max(span[id][0], frame - Math.round(Math.min(seconds * C.fps, N))); f <= frame; f++) points.push(place(id, f));
   return points;
 };
+function measure() {
+  if (followed === null || other === null) return null;
+  const a = place(followed, frame), b = place(other, frame);
+  if (!a || !b) return null;
+  const sure = where[frame].get(followed)[3] && where[frame].get(other)[3];
+  return { a, b, sure, text: `${sure ? "" : "≈ "}${num(Math.hypot(a[0] - b[0], a[1] - b[1]), 1)} m` };
+}
+const chosen = id => id === followed || id === other;
+function ruler(g, a, b, m, size) {
+  g.globalAlpha = 1; g.setLineDash(m.sure ? [] : [6, 4]);
+  g.beginPath(); g.moveTo(...a); g.lineTo(...b);
+  g.strokeStyle = "#071a13"; g.lineWidth = 6; g.stroke();
+  g.strokeStyle = "#fff"; g.lineWidth = 3; g.stroke(); g.setLineDash([]);
+  tag(g, m.text, (a[0] + b[0]) / 2, (a[1] + b[1]) / 2 + size * 0.7, "#fff", size);
+}
 function tag(g, text, x, y, colour, size) {
   g.font = `600 ${size}px "Avenir Next", "Segoe UI", Roboto, sans-serif`;
   const w = g.measureText(text).width + size * 0.7, h = size * 1.35;
@@ -230,7 +274,7 @@ function tag(g, text, x, y, colour, size) {
   g.fillStyle = "#071a13"; g.textAlign = "center"; g.textBaseline = "middle";
   g.fillText(text, x, y - h / 2 + 0.5);
 }
-const faded = id => followed !== null && followed !== id ? 0.35 : 1;
+const faded = id => followed !== null && !chosen(id) ? 0.35 : 1;
 
 function drawOverlay() {
   const [g, w, h] = surface(overlay), v = fit(w, h), F = C.frames[frame];
@@ -249,9 +293,9 @@ function drawOverlay() {
     g.globalAlpha = 1;
   }
   if (F.c) for (const [id] of F.p) {
-    if (id === 0 || !(on.trails || id === followed)) continue;
+    if (id === 0 || !(on.trails || chosen(id))) continue;
     path(g, trail(id).map(p => p && px(toImage(F.c, ...p))));
-    g.globalAlpha = faded(id); g.strokeStyle = colourOf(id); g.lineWidth = id === followed ? 3.5 : 2; g.stroke();
+    g.globalAlpha = faded(id); g.strokeStyle = colourOf(id); g.lineWidth = chosen(id) ? 3.5 : 2; g.stroke();
   }
   g.globalAlpha = 1;
   if (on.rejected) for (const [x1, y1, x2, y2, conf, ball] of F.r) {
@@ -272,12 +316,21 @@ function drawOverlay() {
       const [a, b] = px([x1, y1]), [c, d] = px([x2, y2]);
       g.globalAlpha = faded(id);
       g.beginPath(); g.roundRect(a, b, c - a, d - b, 3);
-      g.strokeStyle = "#071a13"; g.lineWidth = id === followed ? 6 : 4; g.stroke();
-      g.strokeStyle = colourOf(id); g.lineWidth = id === followed ? 4 : 2; g.stroke();
+      g.strokeStyle = "#071a13"; g.lineWidth = chosen(id) ? 6 : 4; g.stroke();
+      g.strokeStyle = colourOf(id); g.lineWidth = chosen(id) ? 4 : 2; g.stroke();
       if (id === 0) tag(g, T.ball, (a + c) / 2, b - 2, C.colours.ball, size);
       else if (on.ids) tag(g, id, (a + c) / 2, b - 2, colourOf(id), size);
     }
   }
+  if (on.speeds) for (const [id, x1, , x2, y2] of F.b) {
+    const speed = where[frame].get(id)?.[5];
+    if (!(speed >= 2)) continue;
+    const [a, d] = px([(x1 + x2) / 2, y2]);
+    g.globalAlpha = faded(id);
+    tag(g, `${Math.round(speed)} km/h`, a, d + size * 1.35 + 3, "#f3f7ef", size - 1);
+  }
+  const m = measure(), ends = m && F.c && [m.a, m.b].map(p => px(toImage(F.c, ...p)));
+  if (ends && ends[0] && ends[1]) ruler(g, ...ends, m, size + 4);
   g.restore();
 }
 
@@ -316,11 +369,13 @@ function drawMap() {
     const [px, py] = m.at([x, y]);
     g.globalAlpha = faded(id); g.strokeStyle = g.fillStyle = colourOf(id);
     if (id === 0) g.strokeStyle = g.fillStyle = C.colours.ball;
-    else if (on.trails || id === followed) { g.lineWidth = 1.75; path(g, trail(id).map(p => p && m.at(p))); g.stroke(); }
-    g.beginPath(); g.arc(px, py, id === followed ? radius + 2 : radius, 0, 7);
+    else if (on.trails || chosen(id)) { g.lineWidth = 1.75; path(g, trail(id).map(p => p && m.at(p))); g.stroke(); }
+    g.beginPath(); g.arc(px, py, chosen(id) ? radius + 2 : radius, 0, 7);
     if (seen) { g.fill(); g.lineWidth = 1; g.strokeStyle = "#071a13"; g.stroke(); }
     else { g.lineWidth = 1.75; g.setLineDash([3, 2]); g.stroke(); g.setLineDash([]); }
   }
+  const d2 = measure();
+  if (d2) ruler(g, m.at(d2.a), m.at(d2.b), d2, 15);
   g.restore();
 }
 
@@ -355,23 +410,51 @@ function drawPanel() {
   $("clock").textContent = `${num(frame / C.fps, 2)} s, ${T.frame(frame + 1, N)}`;
   $("play").textContent = video.paused ? T.play : T.pause;
   bar.ariaValueNow = frame; bar.ariaValueText = $("clock").textContent;
-  const p = where[frame].get(followed);
-  if (followed !== null) $("state").textContent = !p ? T.away : p[3] ? T.conf(p[4]) : T.carried;
+  for (const [id, i] of [[followed, 0], [other, 1]]) {
+    if (id === null) continue;
+    const p = where[frame].get(id);
+    $(`state${i}`).textContent = !p ? T.away : p[3] ? T.conf(p[4]) : T.carried;
+    if (roleOf(id) === "home" || roleOf(id) === "away")
+      $(`pace${i}`).textContent = p && p[5] !== null ? T.speed1(num(p[5], 1)) : T.noSpeed;
+  }
+  if (other !== null) {
+    const m = measure();
+    $("gap").textContent = m ? m.text : "–";
+    $("sure").textContent = !m ? T.lost : m.sure ? "" : T.estimated;
+  }
 }
-function follow(id) {
-  followed = id;
-  const box = $("selected");
-  if (id === null) box.replaceChildren(el("h2", T.trackTitle("")), el("p", T.pick, { className: "soft" }));
+function card(id, i) {
+  const [a, b] = span[id], box = el("div", "");
+  box.append(el("h2", T.trackTitle(id)), el("p", nameOf(roleOf(id))), el("p", "", { id: `pace${i}` }));
+  if (top[id] !== undefined) box.append(el("p", T.top(num(top[id], 1)), { className: "soft" }));
+  box.append(
+    el("p", T.followed(num(a / C.fps, 1), num(b / C.fps, 1)), { className: "soft" }),
+    el("p", "", { id: `state${i}`, className: "soft" }),
+    el("button", T.start, { onclick: () => seek(a) }));
+  return box;
+}
+function choose(a, b) {
+  followed = a; other = b;
+  const box = $("selected"), pair = el("div", "", { id: "pair" });
+  if (a === null) box.replaceChildren(el("h2", T.trackTitle("")), el("p", T.pick, { className: "soft" }));
   else {
-    const [a, b] = span[id];
-    box.replaceChildren(
-      el("h2", T.trackTitle(id)), el("p", nameOf(roleOf(id))),
-      el("p", T.followed(num(a / C.fps, 1), num(b / C.fps, 1)), { className: "soft" }),
-      el("p", "", { id: "state", className: "soft" }),
-      el("button", T.start, { onclick: () => seek(a) }), " ",
-      el("button", T.clear, { onclick: () => follow(null) }));
+    pair.append(card(a, 0));
+    if (b === null) pair.append(el("p", T.second, { className: "soft" }));
+    else {
+      pair.append(card(b, 1));
+      box.replaceChildren(el("h2", T.gap), el("p", "", { id: "gap" }), el("p", "", { id: "sure", className: "soft" }), pair);
+    }
+    if (b === null) box.replaceChildren(pair);
+    box.append(el("button", T.clear, { onclick: () => choose(null, null) }));
   }
   draw();
+}
+// First click follows, second measures; a chosen player clicked again is let go.
+function pick(id) {
+  if (id === null) choose(null, null);
+  else if (id === followed) choose(other, null);
+  else if (id === other) choose(followed, null);
+  else choose(followed ?? id, followed === null ? null : id);
 }
 function draw() { drawOverlay(); drawMap(); drawStrip(); drawPanel(); }
 
@@ -429,7 +512,7 @@ overlay.onclick = e => {
   const hits = C.frames[frame].b.filter(([id, a, b, c, d]) => id && x >= a && x <= c && y >= b && y <= d);
   // Where boxes overlap, take the one whose centre is nearest.
   hits.sort((p, q) => Math.hypot(x - (p[1] + p[3]) / 2, y - (p[2] + p[4]) / 2) - Math.hypot(x - (q[1] + q[3]) / 2, y - (q[2] + q[4]) / 2));
-  follow(hits.length ? hits[0][0] : null);
+  pick(hits.length ? hits[0][0] : null);
 };
 map.onclick = e => {
   const r = map.getBoundingClientRect(), m = mapFit(r.width, r.height);
@@ -438,11 +521,11 @@ map.onclick = e => {
     const [a, b] = m.at([x, y]), d = Math.hypot(e.clientX - r.left - a, e.clientY - r.top - b);
     if (id && d < near) { best = id; near = d; }
   }
-  follow(best);
+  pick(best);
 };
 const resize = new ResizeObserver(draw);
 for (const c of [overlay, map, strip]) resize.observe(c);
-follow(null);
+choose(null, null);
 
 // Served pages fetch the whole file first: seeking then needs no range requests.
 const wait = $("wait");

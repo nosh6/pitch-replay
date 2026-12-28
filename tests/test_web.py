@@ -80,6 +80,19 @@ def test_camera_projects_pitch_points_with_positive_depth(folder):
     assert data["error_m"] == 0.4
 
 
+def test_speeds_are_in_km_per_hour_and_missing_at_track_ends(tmp_path):
+    clip = synthetic_clip(3, sport="rugby")
+    track = clip.frames.loc[clip.frames.role.eq("home"), "track_id"].iloc[0]
+    moving = clip.frames.track_id.eq(track)
+    t = clip.frames.t.astype("float32")
+    clip.frames["x"] = clip.frames.x.where(~moving, t * 5)
+    clip.frames["y"] = clip.frames.y.where(~moving, 0)
+    frames = player_data(clip, 640, 360, "t", "en")["frames"]
+    speeds = [next(p for p in f["p"] if p[0] == track)[5] for f in frames]
+    assert speeds[0] is None and speeds[-1] is None
+    assert speeds[len(speeds) // 2] == pytest.approx(18.0, abs=0.1)
+
+
 def test_folder_without_optional_tables_still_makes_data(tmp_path):
     save_clip(synthetic_clip(0.2), tmp_path)
     data = player_data(load_clip(tmp_path), 640, 360, "t", "en")
