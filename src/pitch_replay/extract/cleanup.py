@@ -1,49 +1,8 @@
-"""Pitch-space fragment stitching and segment-local measurement cleanup."""
+"""Segment-local measurement cleanup."""
 
 import numpy as np
 import pandas as pd
 from ..tracking import Segment
-
-
-def stitch_tracks(
-    pos: pd.DataFrame,
-    roles: pd.DataFrame,
-    fps: float,
-    max_gap_s: float = 1.5,
-    max_speed: float = 9.0,
-) -> pd.DataFrame:
-    result = pos.copy()
-    if pos.empty:
-        return result
-    role = roles.set_index("track_id").role.to_dict()
-    tracks = []
-    for tid, g in pos.groupby("track_id"):
-        g = g.sort_values("frame")
-        first, last = g.iloc[0], g.iloc[-1]
-        tracks.append((int(first.frame), int(tid), first, last))
-    tracks.sort()
-    ends, remap = {}, {}
-    for start, tid, first, last in tracks:
-        candidates = []
-        for target, endpoint in ends.items():
-            gap = (start - endpoint.frame) / fps
-            if not 0 < gap <= max_gap_s:
-                continue
-            if role.get(tid, "unknown") != role.get(target, "unknown"):
-                continue
-            if first.get("segment_id", 0) != endpoint.get("segment_id", 0):
-                continue
-            distance = np.linalg.norm(
-                first[["x", "y"]].to_numpy(dtype=float)
-                - endpoint[["x", "y"]].to_numpy(dtype=float)
-            )
-            if distance / gap <= max_speed:
-                candidates.append((distance, target))
-        target = min(candidates)[1] if candidates else tid
-        remap[tid] = target
-        ends[target] = last
-    result["track_id"] = result.track_id.map(remap).astype("int64")
-    return result
 
 
 def clean_tracks(

@@ -250,7 +250,7 @@ player heuristic and rough ownership-change pass counts are not reliable
 event annotations. A team needs three noncollinear observed players for a hull.
 
 The optional extractor now supports assisted pitch calibration, shot cuts,
-RF-DETR detection, ByteTrack, team colours, ball paths and source annotation.
+RF-DETR detection, tracking in metres, team colours, ball paths and source annotation.
 Use a continuous main-camera wide shot and check the mapping; no named identity,
 offside or event recognition is implemented.
 
