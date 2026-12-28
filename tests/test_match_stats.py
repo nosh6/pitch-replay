@@ -3,6 +3,7 @@ import pandas as pd
 import pytest
 
 from pitch_replay.match_stats import entries_22, match_summary, territory
+from pitch_replay.web import write_report
 from pitch_replay.tracking import FRAME_COLUMNS, Clip, MatchMeta, Segment, TeamMeta, save_clip
 
 FPS = 6.0
@@ -26,6 +27,14 @@ def test_visits_merge_short_absences_and_take_the_points():
     )
     found = entries_22(line(times, x), 100.0, events)
     assert found.team.tolist() == ["home", "away"]
+    assert found.points.tolist() == [7, 0]
+
+
+def test_a_close_up_or_a_conversion_does_not_start_a_new_visit():
+    times = np.r_[np.arange(0.0, 10), np.arange(30.0, 40), np.arange(70.0, 80), np.arange(200.0, 210)]
+    events = pd.DataFrame({"t": [38.0, 85.0], "team": "home", "type": ["try", "conversion"]})
+    found = entries_22(line(times, 40.0), 100.0, events)
+    assert found.start_s.tolist() == [0.0, 200.0]
     assert found.points.tolist() == [7, 0]
 
 
@@ -57,4 +66,9 @@ def test_summary_measures_running_from_saved_clips(tmp_path):
     assert result["running"]["home"]["metres_per_player_minute"] == pytest.approx(180, rel=0.01)
     assert result["running"]["home"]["high_speed_metres_per_player_minute"] == 0
     assert result["running"]["away"]["high_speed_metres_per_player_minute"] == pytest.approx(360, rel=0.01)
+    assert [o["t"] for o in result["outline"]] == [30.0, 35.0]
+    result["teams"]["home"] = "</script>A"
+    page = write_report(result, tmp_path / "site" / "report.html", intro="Test", lang="fr")
+    text = page.read_text()
+    assert "window.REPORT=" in text and "</script>A" not in text
     assert result["phases"][0]["x"] is not None and result["phases"][1]["x"] is None

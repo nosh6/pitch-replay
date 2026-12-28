@@ -1,0 +1,223 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Match report</title>
+<meta name="claude:search" content="Rugby match report on a dark green page: a timeline of where play was, territory by half, entries into the 22, a pitch map of set pieces, and running figures for both teams.">
+<style>
+:root { color-scheme: dark; --bg: #0b3325; --deep: #08271c; --ink: #f4f8ef; --soft: #b9d0c0; --line: #3b6a55; --home: #4cc9ff; --away: #ffb01f; }
+* { box-sizing: border-box; min-width: 0; }
+body { margin: 0; background: var(--bg); color: var(--ink); font: 16px/1.55 "Avenir Next", "Segoe UI", Roboto, "Helvetica Neue", sans-serif; overflow-x: clip; }
+header, section { padding: clamp(20px, 4vw, 48px) max(16px, calc((100vw - 1180px) / 2)); }
+section:nth-of-type(even) { background: var(--deep); }
+h1 { margin: 0; font-size: clamp(30px, 5vw, 50px); line-height: 1.06; text-wrap: balance; }
+h2 { margin: 0 0 4px; font-size: clamp(22px, 3vw, 30px); line-height: 1.15; text-wrap: balance; }
+p { margin: 8px 0 0; max-width: 68ch; color: var(--soft); }
+svg { display: block; width: 100%; margin-top: 16px; overflow: visible; }
+svg text { fill: var(--soft); font: 13px/1 inherit; }
+.key { display: flex; flex-wrap: wrap; gap: 4px 20px; margin-top: 14px; font-size: 14px; }
+.key i { display: inline-block; width: 12px; height: 12px; margin-inline-end: 7px; border-radius: 3px; vertical-align: -1px; }
+.home { background: var(--home); } .away { background: var(--away); }
+.figures { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 20px; margin-top: 24px; }
+.figures b { display: block; font-size: clamp(26px, 4vw, 38px); line-height: 1.1; }
+.figures span { color: var(--soft); font-size: 14px; }
+.share { display: grid; grid-template-columns: 1fr; gap: 6px; margin-top: 18px; }
+.share div { display: flex; gap: 2px; height: 34px; }
+.share div span { display: grid; align-items: center; padding: 0 10px; color: #06231a; font-weight: 600; border-radius: 4px; white-space: nowrap; }
+.share div .away { justify-items: end; }
+table { width: 100%; margin-top: 16px; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+th, td { padding: 9px 8px 9px 0; text-align: start; border-top: 1px solid var(--line); }
+th { color: var(--soft); font-weight: 500; font-size: 14px; border-top: 0; }
+td.n, th.n { text-align: end; }
+td i { display: inline-block; width: 10px; height: 10px; margin-inline-end: 8px; border-radius: 50%; }
+ul { margin: 12px 0 0; padding-inline-start: 20px; max-width: 72ch; color: var(--soft); }
+li { margin-top: 6px; }
+#tip { position: fixed; z-index: 2; max-width: 240px; padding: 8px 11px; background: var(--ink); color: #0b2a1e; font-size: 14px; border-radius: 6px; pointer-events: none; }
+#tip[hidden] { display: none; }
+.two { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 420px), 1fr)); gap: 8px 48px; }
+</style>
+</head>
+<body>
+<header>
+  <h1 id="title"></h1>
+  <p id="intro"></p>
+  <div class="key" id="key"></div>
+  <svg id="timeline" role="img"></svg>
+  <div class="figures" id="figures"></div>
+</header>
+<section>
+  <h2 id="territory-title"></h2><p id="territory-note"></p>
+  <div id="territory"></div>
+</section>
+<section>
+  <h2 id="entries-title"></h2><p id="entries-note"></p>
+  <div class="two" id="entries"></div>
+</section>
+<section>
+  <h2 id="phases-title"></h2><p id="phases-note"></p>
+  <div class="key" id="phases-key"></div>
+  <svg id="phases" role="img"></svg>
+</section>
+<section>
+  <h2 id="running-title"></h2><p id="running-note"></p>
+  <table id="running"></table>
+</section>
+<section>
+  <h2 id="limits-title"></h2>
+  <ul id="limits"></ul>
+</section>
+<div id="tip" hidden></div>
+<script>
+/*DATA*/
+</script>
+<script>
+// French elision: d'Agen, de Massy.
+const of = n => /^[aeiouyàâéèêëîïôöùûüh]/i.test(n) ? `d'${n}` : `de ${n}`;
+{
+const { stats: S, title, intro, lang } = window.REPORT;
+const [H, A] = [S.teams.home, S.teams.away];
+const T = {
+  en: {
+    intro: "Where play was, minute after minute, measured from the footage.",
+    left: n => `${n}'s half`, half: "Half-time", first: "First half", second: "Second half",
+    filmed: "minutes analysed", moving: "minutes of moving play", entry: n => `entries into the 22 by ${n}`, per: n => `points per entry, ${n}`,
+    territory: "Territory", territoryNote: "Share of moving play spent in the opposition half.",
+    entries: "Entries into the 22", entriesNote: "A visit counts for the team attacking that goal line. Points are those scored during the visit or straight after.",
+    from: "Time", stay: "Seconds seen", points: "Points",
+    phases: "Set pieces", phasesNote: n => `Both halves are turned so that ${n} attacks to the right. Moments were dated by hand; places come from the footage.`,
+    types: { scrum: "Scrum", lineout: "Lineout", maul: "Maul" }, unknown: "Team not identified",
+    running: "Running", runningNote: "Average of the players in view. Compare the teams; these are not match totals of a player.",
+    metres: "Metres per minute of play and player", fast: "of which above 20 km/h", sprints: "Sprints above 25 km/h", minutes: "Player-minutes measured", team: "Team",
+    width: "Width covered, m", depth: "Depth covered, m",
+    limits: "What these figures leave out",
+    limit: [
+      "Only shots by the main camera count. Close-ups, replays and graphics are skipped.",
+      "The ball is seldom visible. Where play is comes from the thickest group of players.",
+      "Moving play is estimated from the speed of the players, so a slow scrum or maul is left out.",
+      "Players are not named, and nobody knows who carried the ball.",
+    ],
+    events: { try: "Try", conversion: "Conversion", penalty_goal: "Penalty goal", drop_goal: "Drop goal", penalty_try: "Penalty try" },
+    where: (m, n) => `${m} m inside ${n}'s half`,
+  },
+  fr: {
+    intro: "Où s'est joué le match, minute après minute, mesuré sur les images.",
+    left: n => `Camp ${of(n)}`, half: "Mi-temps", first: "1re mi-temps", second: "2e mi-temps",
+    filmed: "minutes analysées", moving: "minutes de jeu en mouvement", entry: n => `entrées dans les 22 pour ${n}`, per: n => `points par entrée, ${n}`,
+    territory: "Occupation", territoryNote: "Part du jeu en mouvement passée dans le camp adverse.",
+    entries: "Entrées dans les 22 mètres", entriesNote: "Une entrée compte pour l'équipe qui attaque cette ligne. Les points sont ceux marqués pendant l'entrée ou juste après.",
+    from: "Moment", stay: "Secondes vues", points: "Points",
+    phases: "Mêlées, touches et mauls", phasesNote: n => `Les deux mi-temps sont tournées pour que ${n} attaque vers la droite. Les moments ont été datés à la main, les positions viennent des images.`,
+    types: { scrum: "Mêlée", lineout: "Touche", maul: "Maul" }, unknown: "Équipe non identifiée",
+    running: "Courses", runningNote: "Moyenne des joueurs visibles à l'image. À lire pour comparer les équipes, pas comme le total d'un joueur.",
+    metres: "Mètres par minute et par joueur", fast: "dont au-dessus de 20 km/h", sprints: "Sprints au-dessus de 25 km/h", minutes: "Minutes-joueur mesurées", team: "Équipe",
+    width: "Largeur occupée, m", depth: "Profondeur occupée, m",
+    limits: "Ce que ces chiffres ne disent pas",
+    limit: [
+      "Seuls les plans de la caméra principale comptent. Les gros plans, les ralentis et les écrans de score sont écartés.",
+      "Le ballon est rarement visible. L'endroit du jeu est celui du groupe de joueurs le plus dense.",
+      "Le jeu en mouvement est estimé d'après la vitesse des joueurs : une mêlée ou un maul lent n'y entre pas.",
+      "Les joueurs ne sont pas identifiés, et rien ne dit qui portait le ballon.",
+    ],
+    events: { try: "Essai", conversion: "Transformation", penalty_goal: "Pénalité", drop_goal: "Drop", penalty_try: "Essai de pénalité" },
+    where: (m, n) => `${m} m dans le camp ${of(n)}`,
+  },
+}[lang];
+const VALUE = { try: 5, penalty_try: 7, conversion: 2, penalty_goal: 3, drop_goal: 3 };
+const $ = id => document.getElementById(id), css = { home: "var(--home)", away: "var(--away)" };
+const other = { home: A, away: H }, name = S.teams;
+const num = (v, d = 0) => v == null ? "–" : v.toLocaleString(lang, { minimumFractionDigits: d, maximumFractionDigits: d });
+const clock = t => `${Math.floor(t / 60)}:${String(Math.floor(t % 60)).padStart(2, "0")}`;
+const el = (tag, text, cls) => { const e = document.createElement(tag); if (text != null) e.textContent = text; if (cls) e.className = cls; return e; };
+const put = (svg, tag, attrs, text) => { const e = document.createElementNS("http://www.w3.org/2000/svg", tag); for (const k in attrs) e.setAttribute(k, attrs[k]); if (text != null) e.textContent = text; svg.append(e); return e; };
+const shape = d => { const v = document.createElementNS("http://www.w3.org/2000/svg", "svg"); v.setAttribute("viewBox", "-10 -10 20 20"); v.style.cssText = "display:inline-block;width:16px;height:16px;margin:0 7px 0 0;vertical-align:-3px"; put(v, "path", { d, fill: "var(--ink)" }); return v; };
+const key = (box, items) => items.forEach(([cls, text]) => { const s = el("span"); s.append(el("i", null, cls), text); box.append(s); });
+const tip = $("tip");
+const hover = (node, text) => {
+  node.addEventListener("pointermove", e => { tip.textContent = text(e); tip.hidden = false; tip.style.left = Math.min(e.clientX + 14, innerWidth - tip.offsetWidth - 8) + "px"; tip.style.top = Math.max(8, e.clientY - tip.offsetHeight - 12) + "px"; });
+  node.addEventListener("pointerleave", () => { tip.hidden = true; });
+};
+document.documentElement.lang = lang;
+const score = { home: 0, away: 0 };
+S.events.forEach(e => { score[e.team] += VALUE[e.type] || 0; });
+document.title = $("title").textContent = title || (S.events.length ? `${H} ${score.home} – ${score.away} ${A}` : `${H} – ${A}`);
+$("intro").textContent = intro || T.intro;
+key($("key"), [["home", T.left(A)], ["away", T.left(H)]]);
+[["try", "M0-7A7 7 0 1 0 .01-7Z"], ["penalty_goal", "M0-7L7 0 0 7-7 0Z"]].filter(([k]) => S.events.some(e => e.type === k)).forEach(([k, d]) => { const s = el("span"); s.append(shape(d), T.events[k]); $("key").append(s); });
+
+const half = S.pitch.length / 2, end = Math.max(...S.outline.map(o => o.t), ...S.events.map(e => e.t)) + 30;
+function timeline() {
+  const svg = $("timeline"), w = svg.clientWidth, h = Math.max(250, Math.min(340, w * 0.36)), top = 30, low = h - 24, mid = (top + low) / 2;
+  const X = t => t / end * w, Y = x => mid - x / half * (low - top) / 2;
+  svg.replaceChildren(); svg.setAttribute("viewBox", `0 0 ${w} ${h}`); svg.style.height = h + "px";
+  const step = Math.max(1, X(5) - 0.4);
+  for (const x of [half - 22, 22 - half]) put(svg, "line", { x1: 0, x2: w, y1: Y(x), y2: Y(x), stroke: "var(--line)", "stroke-dasharray": "4 5" });
+  put(svg, "text", { x: 0, y: Y(half - 22) - 5 }, "22 m"); put(svg, "text", { x: 0, y: Y(22 - half) + 15 }, "22 m");
+  S.outline.forEach(o => put(svg, "rect", { x: X(o.t), width: step, y: Math.min(mid, Y(o.x)), height: Math.max(1, Math.abs(Y(o.x) - mid)), fill: o.x > 0 ? css.home : css.away, opacity: o.active ? 1 : 0.5 }));
+  put(svg, "line", { x1: 0, x2: w, y1: mid, y2: mid, stroke: "var(--ink)", "stroke-opacity": 0.6 });
+  for (let m = 0; m * 60 < end; m += w < 600 ? 20 : 10) put(svg, "text", { x: X(m * 60), y: h - 4, "text-anchor": m ? "middle" : "start" }, `${m}'`);
+  if (S.half_time_s) { put(svg, "line", { x1: X(S.half_time_s), x2: X(S.half_time_s), y1: top, y2: low, stroke: "var(--soft)" }); put(svg, "text", { x: X(S.half_time_s) + 6, y: top + 10 }, T.half); }
+  const area = put(svg, "rect", { x: 0, y: top, width: w, height: low - top, fill: "transparent" });
+  hover(area, e => { const t = (e.clientX - svg.getBoundingClientRect().left) / w * end, o = S.outline.reduce((a, b) => Math.abs(b.t - t) < Math.abs(a.t - t) ? b : a); return `${clock(o.t)} · ${T.where(num(Math.abs(o.x)), o.x > 0 ? A : H)}`; });
+  S.events.filter(e => VALUE[e.type] >= 3).forEach(e => {
+    const y = e.team === "home" ? 12 : low - 2, g = put(svg, "g", {});
+    const mark = e.type.includes("try") ? put(g, "circle", { cx: X(e.t), cy: y, r: 7 }) : put(g, "rect", { x: X(e.t) - 5, y: y - 5, width: 10, height: 10, transform: `rotate(45 ${X(e.t)} ${y})` });
+    mark.setAttribute("fill", css[e.team]); mark.setAttribute("stroke", "var(--bg)"); mark.setAttribute("stroke-width", 2);
+    hover(g, () => `${T.events[e.type]} · ${name[e.team]} · ${clock(e.t)}`);
+  });
+  svg.setAttribute("aria-label", T.intro);
+}
+
+const entries = S.entries_22, per = t => entries[t].count ? entries[t].points / entries[t].count : null;
+[[num(S.filmed_s / 60), T.filmed], [num(S.in_play_s / 60), T.moving], [`${entries.home.count} – ${entries.away.count}`, T.entries], [`${num(per("home"), 1)} – ${num(per("away"), 1)}`, `${T.per(H)} – ${A}`]]
+  .forEach(([value, text]) => { const d = el("div"); d.append(el("b", value), el("span", text)); $("figures").append(d); });
+
+$("territory-title").textContent = T.territory; $("territory-note").textContent = T.territoryNote;
+[["first_half", T.first], ["second_half", T.second], ["match", ""]].forEach(([part, text]) => {
+  const t = S.territory[part]; if (!t || t.home.opposition_half_share == null) return;
+  const box = el("div", null, "share"), bar = el("div");
+  ["home", "away"].forEach(team => { const s = el("span", `${name[team]} ${num(100 * t[team].opposition_half_share)} %`, team); s.style.flex = `${Math.max(0.2, t[team].opposition_half_share)} 1 0`; bar.append(s); });
+  box.append(el("strong", text || (lang === "fr" ? "Match entier" : "Whole match")), bar); $("territory").append(box);
+});
+
+$("entries-title").textContent = T.entries; $("entries-note").textContent = T.entriesNote;
+["home", "away"].forEach(team => {
+  const box = el("div"), table = el("table"), head = el("tr");
+  head.append(el("th", T.from), el("th", T.stay, "n"), el("th", T.points, "n")); table.append(head);
+  S.entries.filter(e => e.team === team).forEach(e => { const r = el("tr"); r.append(el("td", clock(e.start_s)), el("td", num(e.seen_s), "n"), el("td", e.points ? num(e.points) : "–", "n")); table.append(r); });
+  const h = el("p"); h.style.color = "var(--ink)"; key(h, [[team, `${name[team]} · ${entries[team].count}, ${num(entries[team].points)} pts`]]); h.className = "key"; box.append(h, table); $("entries").append(box);
+});
+
+const placed = (S.phases || []).filter(p => p.x != null && p.home_sign);
+$("phases-title").textContent = T.phases; $("phases-note").textContent = T.phasesNote(H);
+const SHAPE = { scrum: "M-7-7H7V7H-7Z", lineout: "M0-9L8 6H-8Z", maul: "M0-8A8 8 0 1 0 .01-8Z" };
+{
+  const kinds = [...new Set(placed.map(p => p.type))];
+  kinds.forEach(k => { const s = el("span"); s.append(shape(SHAPE[k]), T.types[k]); $("phases-key").append(s); });
+  key($("phases-key"), [["home", H], ["away", A]]); const s = el("span"), i = el("i"); i.style.background = "var(--soft)"; s.append(i, T.unknown); $("phases-key").append(s);
+}
+function pitch() {
+  const svg = $("phases"), w = svg.clientWidth, full = S.pitch.length + 2 * S.pitch.in_goal, k = w / (full + 2), h = k * (S.pitch.width + 4);
+  const X = x => (x + full / 2 + 1) * k, Y = y => (y + S.pitch.width / 2 + 2) * k;
+  svg.replaceChildren(); svg.setAttribute("viewBox", `0 0 ${w} ${h}`); svg.style.height = h + "px"; svg.setAttribute("aria-label", T.phases);
+  put(svg, "rect", { x: X(-full / 2), y: Y(-S.pitch.width / 2), width: full * k, height: S.pitch.width * k, fill: "#12492f", stroke: "var(--soft)" });
+  for (const x of [-half, 22 - half, 0, half - 22, half]) put(svg, "line", { x1: X(x), x2: X(x), y1: Y(-S.pitch.width / 2), y2: Y(S.pitch.width / 2), stroke: "var(--soft)", "stroke-width": Math.abs(x) === half ? 2.5 : 1 });
+  for (const x of [-10, 10]) put(svg, "line", { x1: X(x), x2: X(x), y1: Y(-S.pitch.width / 2), y2: Y(S.pitch.width / 2), stroke: "var(--soft)", "stroke-dasharray": "8 8", "stroke-opacity": 0.6 });
+  placed.forEach(p => { const g = put(svg, "path", { d: SHAPE[p.type], transform: `translate(${X(p.x * p.home_sign)} ${Y(p.y * p.home_sign)}) scale(${Math.max(0.8, Math.min(1.25, w / 800))})`, fill: css[p.team] || "var(--soft)", stroke: "#12492f", "stroke-width": 2 }); hover(g, () => `${T.types[p.type]} · ${name[p.team] || T.unknown} · ${clock(p.start_s)}`); });
+}
+
+$("running-title").textContent = T.running; $("running-note").textContent = T.runningNote;
+{
+  const head = el("tr"); head.append(el("th"), el("th", H, "n"), el("th", A, "n")); $("running").append(head);
+  const R = S.running, P = S.shape;
+  [[T.metres, t => num(R[t]?.metres_per_player_minute)], [T.fast, t => num(R[t]?.high_speed_metres_per_player_minute, 1)], [T.sprints, t => num(R[t]?.sprints)], [T.width, t => num(P[t]?.width_m)], [T.depth, t => num(P[t]?.depth_m)], [T.minutes, t => num(R[t]?.player_minutes_measured)]]
+    .forEach(([text, f]) => { const r = el("tr"); r.append(el("td", text), el("td", f("home"), "n"), el("td", f("away"), "n")); $("running").append(r); });
+}
+$("limits-title").textContent = T.limits;
+T.limit.forEach(t => $("limits").append(el("li", t)));
+const seen = new ResizeObserver(() => { timeline(); pitch(); });
+seen.observe($("timeline"));
+}
+</script>
+</body>
+</html>

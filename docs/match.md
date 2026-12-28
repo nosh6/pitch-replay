@@ -11,6 +11,7 @@ pitch-replay match scan MATCH.mp4 --setup match.json -o build/scan
 pitch-replay match kits MATCH.mp4 --setup match.json --scan build/scan -o kits.pt
 pitch-replay match clips MATCH.mp4 --setup match.json --scan build/scan -o build/clips
 pitch-replay match stats build/clips/* --setup match.json -o build/stats.json
+pitch-replay match report build/stats.json -o build/report.html
 ```
 
 - `scan` is the slow step: about 3 to 4 analysed frames a second on four
@@ -25,6 +26,7 @@ pitch-replay match stats build/clips/* --setup match.json -o build/stats.json
   `render`, `stats` and `web` open them. Their times count from the start of the
   whole video.
 - `stats` writes team figures over all clips.
+- `report` puts them on one web page that works offline (`--lang fr` for French).
 
 ## The setup file
 
@@ -42,6 +44,7 @@ Paths are relative to the file itself.
 | `kits` | CIELAB torso colour of `home` and `away`, valid for the whole match |
 | `kit_weights` | network made by `match kits`; without it, the colours decide |
 | `names`, `half_time_s`, `home_attacks` | team names, half-time, and direction before it |
+| `from_s` | ignore the video before this moment |
 | `max_clip_s` | longest clip; a longer shot is cut into equal parts |
 | `events`, `phases` | optional hand-coded CSV files, in seconds of the video |
 

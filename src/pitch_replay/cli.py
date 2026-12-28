@@ -18,7 +18,7 @@ from .stats import summary
 from .synthetic import synthetic_clip
 from .tracking import load_clip, save_clip
 from .viewer import run_viewer
-from .web import LANGUAGES, write_match, write_player
+from .web import LANGUAGES, write_match, write_player, write_report
 
 
 class _Parser(argparse.ArgumentParser):
@@ -91,12 +91,20 @@ def _parser():
         ("kits", "teach the look of both teams from the scan"),
         ("clips", "build one clip per continuous shot from the scan"),
         ("stats", "team statistics over all clips"),
+        ("report", "turn the statistics into a web page"),
     ):
         p = steps.add_parser(step, help=text)
-        p.add_argument("--setup", type=Path, required=True, help="match setup JSON")
+        if step != "report":
+            p.add_argument("--setup", type=Path, required=True, help="match setup JSON")
         p.add_argument("-o", type=Path, required=True)
         if step == "stats":
             p.add_argument("folders", type=Path, nargs="+", metavar="clip")
+            continue
+        if step == "report":
+            p.add_argument("stats", type=Path, help="JSON written by match stats")
+            p.add_argument("--title", help="default: the score")
+            p.add_argument("--intro", help="one sentence under the title")
+            p.add_argument("--lang", choices=LANGUAGES, default="en")
             continue
         p.add_argument("video", type=Path)
         if step != "scan":
@@ -143,6 +151,10 @@ def _match_command(args):
     def progress(text):
         print(text, flush=True)
 
+    if args.step == "report":
+        stats = json.loads(args.stats.read_text())
+        print(f"Open {write_report(stats, args.o, args.title, args.intro, args.lang)}")
+        return
     setup = MatchSetup.load(args.setup)
     if args.step == "scan":
         scan(args.video, args.o, setup.scan, args.start, args.end, args.jobs, progress)
