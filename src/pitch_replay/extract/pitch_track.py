@@ -17,6 +17,7 @@ from sklearn.linear_model import LogisticRegression
 from ..tracking import Segment
 from .calibration import FrameMapping, grass_mask
 from .detect import DET_COLUMNS
+from .light import light_gains, relight
 from .video import VideoReader
 
 # Shirt, shorts and socks, as shares of the box height.
@@ -61,14 +62,15 @@ def look_at_people(dets: pd.DataFrame, reader: VideoReader) -> np.ndarray:
     corners = dets[["x1", "y1", "x2", "y2"]].to_numpy(float)
     for frame in sorted(rows):
         index, image = rows[frame], reader.read(frame)
-        for i in index:
+        gains = light_gains(image, corners[index])
+        for i, gain in zip(index, gains):
             x1, y1, x2, y2 = corners[i]
             body = image[max(0, int(y1)) : int(y2), max(0, int(x1)) : int(x2)]
             if body.size:
                 visible = grass_mask(body) == 0
                 _hide(visible, corners[index], y2, max(0, int(x1)), max(0, int(y1)))
                 if visible.sum() >= 2 * MIN_PIXELS:
-                    looks[i, N_LOOK:] = _histogram(_lab(body)[visible])
+                    looks[i, N_LOOK:] = _histogram(_lab(relight(body, gain))[visible])
             for band, (top, bottom) in enumerate(BANDS):
                 left, right = int(x1 + 0.2 * (x2 - x1)), int(x2 - 0.2 * (x2 - x1))
                 upper, lower = (int(y1 + v * (y2 - y1)) for v in (top, bottom))
@@ -85,7 +87,9 @@ def look_at_people(dets: pd.DataFrame, reader: VideoReader) -> np.ndarray:
                     keep = body if band == 0 else keep
                 if keep.sum() < MIN_PIXELS:
                     continue
-                looks[i, 3 * band : 3 * band + 3] = np.median(_lab(crop)[keep], axis=0)
+                looks[i, 3 * band : 3 * band + 3] = np.median(
+                    _lab(relight(crop, gain))[keep], axis=0
+                )
     return looks
 
 

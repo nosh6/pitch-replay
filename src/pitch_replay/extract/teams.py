@@ -6,6 +6,7 @@ import pandas as pd
 from sklearn.cluster import KMeans
 from ..tracking import DEFAULT_TEAM_COLOURS
 from .calibration import grass_mask
+from .light import light_gains, relight
 from .video import VideoReader
 
 
@@ -25,7 +26,8 @@ def track_colours(
         if rows is None:
             continue
         h, w = image.shape[:2]
-        for tid, r in rows:
+        gains = light_gains(image, [(r.x1, r.y1, r.x2, r.y2) for _, r in rows])
+        for (tid, r), gain in zip(rows, gains):
             bw, bh = r.x2 - r.x1, r.y2 - r.y1
             x1, x2 = max(0, int(r.x1 + 0.2 * bw)), min(w, int(np.ceil(r.x2 - 0.2 * bw)))
             y1, y2 = (
@@ -38,7 +40,9 @@ def track_colours(
             keep = grass_mask(crop) == 0
             if keep.sum() < 2:
                 continue
-            lab = cv2.cvtColor(crop.astype(np.float32) / 255, cv2.COLOR_BGR2LAB)
+            lab = cv2.cvtColor(
+                relight(crop, gain).astype(np.float32) / 255, cv2.COLOR_BGR2LAB
+            )
             samples[tid].append(np.median(lab[keep], axis=0))
     return pd.DataFrame(
         [(t, *np.median(s, axis=0)) for t, s in samples.items() if s],

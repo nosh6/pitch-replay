@@ -328,7 +328,10 @@ def run_extract(
             dets.cls.ne("ball") & dets.frame.isin(sid_by_frame)
         ].reset_index(drop=True)
         look_key = _key(
-            source, people, Path(__file__).with_name("pitch_track.py").read_text()
+            source,
+            people,
+            Path(__file__).with_name("pitch_track.py").read_text(),
+            Path(__file__).with_name("light.py").read_text(),
         )
         look_path = cache / f"looks-{look_key}.npy"
 
@@ -390,7 +393,10 @@ def run_extract(
 
         pos = stage("projection", positions)
         colour_key = _key(
-            source, tracks, Path(__file__).with_name("teams.py").read_text()
+            source,
+            tracks,
+            Path(__file__).with_name("teams.py").read_text(),
+            Path(__file__).with_name("light.py").read_text(),
         )
         colour_path = cache / f"colours-{colour_key}.parquet"
 
