@@ -15,8 +15,21 @@ import numpy as np
 TOP, BOTTOM, SIDE = 0.17, 0.42, 0.2
 MIN_HEIGHT = 90  # pixels; below, digits are a few pixels wide
 MIN_CONFIDENCE = 0.5
+MAX_COVERED = 0.5  # share of the number zone behind somebody nearer
 FAST_WIDTH, FULL_WIDTH = 96, 320
 LARGEST = 23  # a rugby match squad
+
+
+def _covered(boxes, i):
+    x1, y1, x2, y2 = boxes[i]
+    width, height = x2 - x1, y2 - y1
+    left, right = x1 + SIDE * width, x2 - SIDE * width
+    top, bottom = y1 + TOP * height, y1 + BOTTOM * height
+    nearer = boxes[boxes[:, 3] > y2 + 3]
+    wide = np.minimum(nearer[:, 2], right) - np.maximum(nearer[:, 0], left)
+    high = np.minimum(nearer[:, 3], bottom) - np.maximum(nearer[:, 1], top)
+    shared = np.clip(wide, 0, None) * np.clip(high, 0, None)
+    return shared.max(initial=0) / ((right - left) * (bottom - top))
 
 
 class NumberReader:
@@ -60,6 +73,8 @@ class NumberReader:
                 or confidence[i] < MIN_CONFIDENCE
                 or y1 < 0
             ):
+                continue
+            if _covered(boxes, i) > MAX_COVERED:
                 continue
             crop = image[
                 int(y1 + TOP * height) : int(y1 + BOTTOM * height),

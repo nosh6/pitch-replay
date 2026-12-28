@@ -45,15 +45,15 @@ KIT_GAP = 22.0  # nearer than this, two shirt clusters are one kit in two lights
 KIT_MARGIN = 14.0  # a shirt this much nearer to one kit certainly wears it
 COLOUR_SPREAD = 10.0
 # A box bottom is less certain along the camera axis than across it.
-SPREAD_M = np.array([0.35, 0.6])
+SPREAD_M = np.array([0.5, 0.9])
 FOOT_PIXELS = 3.0  # how far a box bottom may be from the feet
-DRIFT_MPS = 1.6
+DRIFT_MPS = 2.0
 MAX_SPEED = 12.0
 STRONG = 0.5
 START = 0.4
 ONLINE_GAP_S = 1.0
-LINK_GAP_S = 4.0
-LINK_COST = 12.0
+LINK_GAP_S = 8.0
+LINK_COST = 16.0
 MIN_TRACK_S = 0.5
 RUNNING_MPS = 2.5  # from this speed on, a hidden person keeps going
 WEAK_RUN_S = 0.5  # longer on weak boxes alone, a track may have changed owner
@@ -150,7 +150,9 @@ def person_kits(dets: pd.DataFrame, looks: np.ndarray) -> np.ndarray:
     """
     if set(ROLE_CHANCES) <= set(dets.columns):
         chance = dets[ROLE_CHANCES].to_numpy(float)
-        return np.where(chance.max(axis=1) >= READER_CERTAINTY, chance.argmax(axis=1), -1)
+        return np.where(
+            chance.max(axis=1) >= READER_CERTAINTY, chance.argmax(axis=1), -1
+        )
     kits = shirt_kits(looks)
     tall = (dets.y2 - dets.y1) > 1.9 * (dets.x2 - dets.x1)
     # Scaled so that the default penalty still allows confident answers.

@@ -111,7 +111,7 @@ and a colour description. A track accepts the nearest box that a person could
 have reached, and never one that clearly wears another kit. Kits are learned
 from upright, clearly visible people, then recognised from the whole body, so
 that bent or kneeling players keep their team. Low-confidence boxes only extend
-a track while they stay still or bridge half a second; fragments up to four
+a track while they stay still or bridge half a second; fragments up to eight
 seconds apart are joined when place and kit agree. It works at about 6 images a
 second as well as at full rate.
 
