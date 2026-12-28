@@ -6,7 +6,7 @@ from collections.abc import Iterable
 import cv2
 import numpy as np
 import pandas as pd
-from . import import_ultralytics
+from . import import_openvino, import_ultralytics
 from .device import select_device
 
 DET_COLUMNS = ["frame", "x1", "y1", "x2", "y2", "confidence", "cls"]
@@ -169,7 +169,7 @@ class OpenVinoDetector:
     def _load(self):
         if self._models is None:
             try:
-                import openvino
+                openvino = import_openvino()
             except ImportError as exc:
                 raise ImportError("This detector needs: pip install openvino") from exc
             core = openvino.Core()

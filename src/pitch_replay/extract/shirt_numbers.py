@@ -11,6 +11,8 @@ from pathlib import Path
 import cv2
 import numpy as np
 
+from . import import_openvino
+
 # Where a number sits in the box of an upright person.
 TOP, BOTTOM, SIDE = 0.17, 0.42, 0.2
 MIN_HEIGHT = 90  # pixels; below, digits are a few pixels wide
@@ -43,7 +45,7 @@ class NumberReader:
             return
         self._recognise = RapidOCR(intra_op_num_threads=threads).text_rec
         try:
-            import openvino
+            openvino = import_openvino()
         except ImportError:
             return
         # The same network and answers, more than twice as fast.

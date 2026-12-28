@@ -1,7 +1,12 @@
+import os
+import sys
+import types
+
 import numpy as np
 import pandas as pd
 import pytest
 
+from pitch_replay.extract import import_openvino
 from pitch_replay.extract.camera import Pose
 from pitch_replay.extract.match import (
     POSE_COLUMNS,
@@ -106,3 +111,10 @@ def test_known_kits_name_teams_and_officials():
     assert roles.set_index("track_id").role.to_dict() == {
         1: "home", 2: "away", 3: "referee",
     }
+
+
+def test_openvino_sends_no_usage_report(monkeypatch):
+    monkeypatch.delenv("OPENVINO_TELEMETRY_OPTOUT", raising=False)
+    monkeypatch.setitem(sys.modules, "openvino", types.ModuleType("openvino"))
+    import_openvino()
+    assert os.environ["OPENVINO_TELEMETRY_OPTOUT"] == "1"
