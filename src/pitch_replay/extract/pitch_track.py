@@ -568,6 +568,26 @@ def _join_by_number(tracks, numbers, scores, cut, fps):
     return result
 
 
+def _one_owner(tracks, numbers, scores):
+    """Number of each track; of two team-mates in view with one number, the track
+    with fewer readings loses it."""
+    found = []
+    for i, track in enumerate(tracks):
+        number = _number(numbers[track.rows], scores[track.rows])
+        proof = scores[track.rows][numbers[track.rows] == number].sum()
+        found.append((proof, i, _kit(track.votes, 1), number))
+    result, owned = [-1] * len(tracks), {}
+    for _, i, kit, number in sorted(found, reverse=True):
+        if number < 0:
+            continue
+        frames = set(tracks[i].frames)
+        rivals = owned.setdefault((kit, number), [])
+        if all(frames.isdisjoint(other) for other in rivals):
+            rivals.append(frames)
+            result[i] = number
+    return result
+
+
 def _fit(track, kept, number, numbers, scores, cut, fps):
     """Add a piece to a player's others: (pieces, what was cut off) or None.
 
@@ -782,13 +802,14 @@ def track_on_pitch(
             found, numbers, scores, ballots, looks, boxes, points, fps
         )
         found = _link(found, looks, blur, numbers, scores, fps)
-        for track in _join_by_number(found, numbers, scores, cut, fps):
+        found = _join_by_number(found, numbers, scores, cut, fps)
+        for track, shirt in zip(found, _one_owner(found, numbers, scores)):
             if len(track.rows) < MIN_TRACK_S * fps:
                 continue
             number += 1
             part = dets.iloc[track.rows].copy()
             part["track_id"] = number
-            part["shirt"] = _number(numbers[track.rows], scores[track.rows])
+            part["shirt"] = shirt
             part[["foot_x", "foot_y"]] = points[track.rows]
             parts.append(part)
     columns = [*DET_COLUMNS, "track_id", "shirt", "foot_x", "foot_y"]

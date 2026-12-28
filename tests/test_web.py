@@ -9,7 +9,7 @@ import pytest
 from pitch_replay.cli import main
 from pitch_replay.synthetic import synthetic_clip
 from pitch_replay.tracking import TeamMeta, load_clip, save_clip
-from pitch_replay.web import overlay_colours, player_data, write_player
+from pitch_replay.web import _encode, overlay_colours, player_data, write_player
 
 # Pitch metres to pixels for a camera above the near touchline.
 CAMERA = np.array([[12.0, 1, 640], [0, 3, 200], [0, -0.01, 1]])
@@ -183,3 +183,32 @@ def test_missing_video_is_reported(folder, tmp_path, capsys):
     assert main(["web", str(folder), "-o", str(out)]) == 2
     assert "--video" in capsys.readouterr().err
     assert not out.exists()
+
+
+def test_video_keeps_the_frames_the_extraction_kept(folder, tmp_path):
+    """One source frame in four, starting between two multiples of four."""
+    source = _numbered(tmp_path / "source.mp4", 80)
+    clip = load_clip(folder)
+    clip.meta.fps, clip.meta.n_frames, clip.meta.video_start_s = 6.0, 10, 9 / 24
+    _encode(clip, source, tmp_path / "kept.mp4")
+    assert _brightness(tmp_path / "kept.mp4") == pytest.approx(
+        _brightness(source)[9:49:4], abs=2
+    )
+
+
+def _numbered(path, frames, fps=24):
+    """Each frame is brighter than the one before."""
+    writer = imageio_ffmpeg.write_frames(
+        str(path), (64, 64), fps=fps, codec="libx264", output_params=["-crf", "4"]
+    )
+    writer.send(None)
+    for k in range(frames):
+        writer.send(np.full((64, 64, 3), 20 + 2 * k, np.uint8).tobytes())
+    writer.close()
+    return path
+
+
+def _brightness(path):
+    reader = imageio_ffmpeg.read_frames(str(path))
+    next(reader)
+    return [float(np.frombuffer(f, np.uint8).mean()) for f in reader]

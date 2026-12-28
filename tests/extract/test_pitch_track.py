@@ -180,6 +180,17 @@ def test_one_misread_number_changes_nothing():
     assert found["shirt"].eq(4).all()
 
 
+def test_two_players_in_view_never_share_a_number():
+    people = [(WHITE, (0, 10), (1, 0)), (WHITE, (0, 20), (1, 0))]
+    dets, looks, truth = scene(people, 6, 4)
+    first, second = np.flatnonzero(np.array(truth) == 0), np.flatnonzero(truth)
+    looks[first[::3], -2:] = 12, 0.95
+    looks[second[:2], -2:] = 12, 0.8
+    found = owners(dets, follow(dets, looks, 6), truth)
+    assert found[found.who == 0]["shirt"].eq(12).all()
+    assert found[found.who == 1]["shirt"].eq(-1).all()
+
+
 def test_number_reader_is_optional(monkeypatch):
     monkeypatch.setitem(sys.modules, "rapidocr_onnxruntime", None)
     image = np.zeros((200, 100, 3), np.uint8)

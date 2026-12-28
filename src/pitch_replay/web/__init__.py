@@ -146,10 +146,10 @@ def player_data(clip: Clip, width: int, height: int, title: str, lang: str) -> d
     }
 
 
-def _source_size(video):
+def _source_meta(video):
     reader = imageio_ffmpeg.read_frames(str(video))
     try:
-        return next(reader)["source_size"]
+        return next(reader)
     finally:
         reader.close()
 
@@ -157,11 +157,20 @@ def _source_size(video):
 def _encode(clip, video, target):
     """Browser-safe H.264 with a keyframe twice a second, so stepping is instant."""
     fps, n = clip.meta.fps, clip.meta.n_frames
-    first = round(clip.meta.video_start_s * fps)
+    # The extraction may have kept one source frame in several.
+    every = max(1, round(_source_meta(video)["fps"] / fps))
+    first = round(clip.meta.video_start_s * fps * every)
     command = [imageio_ffmpeg.get_ffmpeg_exe(), "-hide_banner", "-loglevel", "error"]
     # Half a frame early: a rounded seek must not skip the first frame.
-    command += ["-y", "-ss", str(max(0.0, (first - 0.5) / fps)), "-i", str(video)]
-    command += ["-frames:v", str(n), "-an", "-vf", f"setpts=N/({fps}*TB)"]
+    command += [
+        "-y",
+        "-ss",
+        str(max(0.0, (first - 0.5) / (fps * every))),
+        "-i",
+        str(video),
+    ]
+    command += ["-frames:v", str(n), "-an", "-vf"]
+    command += [f"select=not(mod(n\\,{every})),setpts=N/({fps}*TB)"]
     command += ["-r", str(fps), "-c:v", "libx264", "-crf", "23", "-preset", "medium"]
     command += ["-g", str(max(1, round(fps / 2))), "-pix_fmt", "yuv420p"]
     command += ["-movflags", "+faststart", "-f", "mp4", str(target)]
@@ -192,7 +201,7 @@ def write_player(
         raise ValueError("the web player needs the source video; use --video PATH")
     out_dir = Path(out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
-    width, height = _source_size(source)
+    width, height = _source_meta(source)["source_size"]
     data = player_data(clip, width, height, title or Path(source).stem, lang)
     text = _script("CLIP", data)
     page = files(__package__).joinpath("player.html").read_text(encoding="utf-8")
