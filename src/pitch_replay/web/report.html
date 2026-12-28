@@ -12,6 +12,7 @@ body { margin: 0; background: var(--bg); color: var(--ink); font: 16px/1.55 "Ave
 header, section { padding: clamp(20px, 4vw, 48px) max(16px, calc((100vw - 1180px) / 2)); }
 section:nth-of-type(even) { background: var(--deep); }
 h1 { margin: 0; font-size: clamp(30px, 5vw, 50px); line-height: 1.06; text-wrap: balance; }
+h3 { font-size: 18px; margin: 28px 0 4px; }
 h2 { margin: 0 0 4px; font-size: clamp(22px, 3vw, 30px); line-height: 1.15; text-wrap: balance; }
 p { margin: 8px 0 0; max-width: 68ch; color: var(--soft); }
 svg { display: block; width: 100%; margin-top: 16px; overflow: visible; }
@@ -58,6 +59,7 @@ li { margin-top: 6px; }
   <h2 id="phases-title"></h2><p id="phases-note"></p>
   <div class="key" id="phases-key"></div>
   <svg id="phases" role="img"></svg>
+  <div id="scrums" hidden><h3></h3><p></p><table></table></div>
 </section>
 <section>
   <h2 id="running-title"></h2><p id="running-note"></p>
@@ -87,6 +89,8 @@ const T = {
     from: "Time", stay: "Seconds seen", points: "Points",
     phases: "Set pieces", phasesNote: n => `Both halves are turned so that ${n} attacks to the right. Moments were dated by hand; places come from the footage.`,
     types: { scrum: "Scrum", lineout: "Lineout", maul: "Maul" }, unknown: "Team not identified",
+    scrums: "Scrums by put-in", scrumsNote: "Read by eye. A scrum is won when the team putting in plays the ball or earns a penalty. A reset scrum does not count as a result.",
+    completed: "Scrums completed", won: "Won", penaltiesWon: "of which by penalty", penaltiesConceded: "Penalties conceded", resets: "Resets", unread: "Result not seen",
     running: "Running", runningNote: "Average of the players in view. Compare the teams; these are not match totals of a player.",
     metres: "Metres per minute of play and player", fast: "of which above 20 km/h", sprints: "Sprints above 25 km/h", minutes: "Player-minutes measured", team: "Team",
     width: "Width covered, m", depth: "Depth covered, m",
@@ -111,6 +115,8 @@ const T = {
     from: "Moment", stay: "Secondes vues", points: "Points",
     phases: "Mêlées, touches et mauls", phasesNote: n => `Les deux mi-temps sont tournées pour que ${n} attaque vers la droite. Les moments ont été datés à la main, les positions viennent des images.`,
     types: { scrum: "Mêlée", lineout: "Touche", maul: "Maul" }, unknown: "Équipe non identifiée",
+    scrums: "Mêlées sur introduction", scrumsNote: "Relevé à l'œil. Une mêlée est gagnée quand l'équipe qui introduit joue le ballon ou obtient une pénalité. Une mêlée refaite ne compte pas comme un résultat.",
+    completed: "Mêlées terminées", won: "Gagnées", penaltiesWon: "dont sur pénalité", penaltiesConceded: "Pénalités concédées", resets: "Mêlées refaites", unread: "Résultat non visible",
     running: "Courses", runningNote: "Moyenne des joueurs visibles à l'image. À lire pour comparer les équipes, pas comme le total d'un joueur.",
     metres: "Mètres par minute et par joueur", fast: "dont au-dessus de 20 km/h", sprints: "Sprints au-dessus de 25 km/h", minutes: "Minutes-joueur mesurées", team: "Équipe",
     width: "Largeur occupée, m", depth: "Profondeur occupée, m",
@@ -208,6 +214,15 @@ function pitch() {
   for (const x of [-half, 22 - half, 0, half - 22, half]) put(svg, "line", { x1: X(x), x2: X(x), y1: Y(-S.pitch.width / 2), y2: Y(S.pitch.width / 2), stroke: "var(--soft)", "stroke-width": Math.abs(x) === half ? 2.5 : 1 });
   for (const x of [-10, 10]) put(svg, "line", { x1: X(x), x2: X(x), y1: Y(-S.pitch.width / 2), y2: Y(S.pitch.width / 2), stroke: "var(--soft)", "stroke-dasharray": "8 8", "stroke-opacity": 0.6 });
   placed.forEach(p => { const g = put(svg, "path", { d: SHAPE[p.type], transform: `translate(${X(p.x * p.home_sign)} ${Y(p.y * p.home_sign)}) scale(${Math.max(0.8, Math.min(1.25, w / 800))})`, fill: css[p.team] || "var(--soft)", stroke: "#12492f", "stroke-width": 2 }); hover(g, () => `${T.types[p.type]} · ${name[p.team] || T.unknown} · ${clock(p.start_s)}`); });
+}
+
+if (S.scrums) {
+  const box = $("scrums"), table = box.querySelector("table"), head = el("tr"), Q = S.scrums;
+  box.hidden = false; box.querySelector("h3").textContent = T.scrums; box.querySelector("p").textContent = T.scrumsNote;
+  head.append(el("th"), el("th", H, "n"), el("th", A, "n")); table.append(head);
+  const won = q => q.completed ? `${q.won} (${num(100 * q.won / q.completed)} %)` : "–";
+  [[T.completed, q => num(q.completed)], [T.won, won], [T.penaltiesWon, q => num(q.penalties_won)], [T.penaltiesConceded, q => num(q.penalties_conceded)], [T.resets, q => num(q.resets)], ...(Q.home.unknown + Q.away.unknown ? [[T.unread, q => num(q.unknown)]] : [])]
+    .forEach(([text, f]) => { const r = el("tr"); r.append(el("td", text), el("td", f(Q.home), "n"), el("td", f(Q.away), "n")); table.append(r); });
 }
 
 $("running-title").textContent = T.running; $("running-note").textContent = T.runningNote;

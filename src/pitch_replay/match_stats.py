@@ -24,6 +24,7 @@ HIGH_SPEED_MPS = 5.5
 SPRINT_MPS = 7.0
 ENTRY_MIN_S = 2.0
 LINEOUT_REACH_M = 18.0  # 15 m, and the error on the middle of the group
+SCRUM_OUTCOMES = ("won", "lost", "penalty_won", "penalty_lost", "reset")
 FASTEST_MPS = 10.0  # beyond, the track jumped from one player to another
 ENTRY_GAP_S = 6.0  # play seen elsewhere for this long ends a visit
 UNSEEN_GAP_S = 45.0
@@ -214,12 +215,38 @@ def shape(clips) -> dict:
 
 
 def load_phases(path: Path) -> pd.DataFrame:
-    """Hand-dated set pieces: start_s, end_s, type and team (may be empty)."""
+    """Hand-dated set pieces: start_s, end_s, type and team (may be empty).
+
+    An optional `outcome` column holds one of SCRUM_OUTCOMES for a scrum, seen
+    from the team that puts the ball in.
+    """
     phases = pd.read_csv(path)
     missing = {"start_s", "end_s", "type", "team"} - set(phases.columns)
     if missing:
         raise ValueError(f"phases file lacks columns: {', '.join(sorted(missing))}")
+    if "outcome" in phases:
+        unknown = set(phases.outcome.dropna()) - set(SCRUM_OUTCOMES)
+        if unknown:
+            raise ValueError(f"unknown outcome: {', '.join(sorted(map(str, unknown)))}")
     return phases
+
+
+def scrum_results(phases: pd.DataFrame) -> dict:
+    """Scrums won by the team putting in; a reset is played again, so it is not a result."""
+    result = {}
+    for team in TEAMS:
+        scrums = phases.loc[phases.type.eq("scrum") & phases.team.eq(team)]
+        n = {name: int(scrums.outcome.eq(name).sum()) for name in SCRUM_OUTCOMES}
+        won = n["won"] + n["penalty_won"]
+        result[team] = {
+            "completed": won + n["lost"] + n["penalty_lost"],
+            "won": won,
+            "penalties_won": n["penalty_won"],
+            "penalties_conceded": n["penalty_lost"],
+            "resets": n["reset"],
+            "unknown": int(scrums.outcome.isna().sum()),
+        }
+    return result
 
 
 def locate_phases(line, phases, width: float) -> pd.DataFrame:
@@ -292,4 +319,6 @@ def match_summary(folders, events=None, phases=None, half_time_s=None) -> dict:
     if phases is not None:
         placed = locate_phases(line, phases, meta.pitch_width)
         result["phases"] = placed.astype(object).where(placed.notna(), None).to_dict("records")
+        if "outcome" in phases:
+            result["scrums"] = scrum_results(phases)
     return result

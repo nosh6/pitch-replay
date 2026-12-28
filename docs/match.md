@@ -46,7 +46,7 @@ Paths are relative to the file itself.
 | `names`, `half_time_s`, `home_attacks` | team names, half-time, and direction before it |
 | `from_s` | ignore the video before this moment |
 | `max_clip_s` | longest clip; a longer shot is cut into equal parts |
-| `events`, `phases` | optional hand-coded CSV files, in seconds of the video |
+| `events`, `phases` | optional hand-coded CSV files, in seconds of the video. In `phases`, `team` is the side putting in or throwing, and an optional `outcome` tells how a scrum ended for it: `won`, `lost`, `penalty_won`, `penalty_lost` or `reset` |
 
 A machine without a desktop also needs the system packages `libegl1` and `libgl1`.
 

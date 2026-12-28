@@ -2,7 +2,9 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from pitch_replay.match_stats import entries_22, locate_phases, match_summary, territory
+from pitch_replay.match_stats import (
+    entries_22, load_phases, locate_phases, match_summary, scrum_results, territory,
+)
 from pitch_replay.web import write_report
 from pitch_replay.tracking import FRAME_COLUMNS, Clip, MatchMeta, Segment, TeamMeta, save_clip
 
@@ -86,3 +88,17 @@ def test_summary_measures_running_from_saved_clips(tmp_path):
     text = page.read_text()
     assert "window.REPORT=" in text and "</script>A" not in text
     assert result["phases"][0]["x"] is not None and result["phases"][1]["x"] is None
+
+
+def test_scrums_count_penalties_and_leave_resets_out(tmp_path):
+    file = tmp_path / "phases.csv"
+    rows = ["home,won", "home,penalty_won", "home,penalty_lost", "home,reset", "home,", "away,lost"]
+    file.write_text("start_s,end_s,type,team,outcome\n" + "".join(f"0,5,scrum,{r}\n" for r in rows))
+    result = scrum_results(load_phases(file))
+    assert result["home"] == {
+        "completed": 3, "won": 2, "penalties_won": 1, "penalties_conceded": 1, "resets": 1, "unknown": 1,
+    }
+    assert result["away"]["completed"] == 1 and result["away"]["won"] == 0
+    file.write_text("start_s,end_s,type,team,outcome\n0,5,scrum,home,maybe\n")
+    with pytest.raises(ValueError, match="maybe"):
+        load_phases(file)
