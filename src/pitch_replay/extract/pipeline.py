@@ -46,6 +46,11 @@ class ExtractConfig:
     mapper: PitchMapper | None = None
     cache_dir: Path | None = None
     home_attacks: str | None = None
+    every: int = 1  # analyse one source frame in N
+    shots: list | None = None  # known camera shots; None detects them
+    # Lab torso colours {"home": (L, a, b), "away": (L, a, b)}. They keep team
+    # names stable between separately extracted passages of one match.
+    kits: dict | None = None
 
 
 def _settings(value):
@@ -146,7 +151,7 @@ def run_extract(
     )
     cache.mkdir(parents=True, exist_ok=True)
     timings = {}
-    with VideoReader(video, config.start_s, config.end_s) as reader:
+    with VideoReader(video, config.start_s, config.end_s, config.every) as reader:
         n, fps = reader.info.n_frames, reader.info.fps
         mapper = config.mapper
         if isinstance(mapper, KeyframeFlowMapper):
@@ -173,10 +178,13 @@ def run_extract(
             "path": str(Path(video).resolve()),
             "size": stat.st_size,
             "mtime_ns": stat.st_mtime_ns,
-            "window": [reader.first, n],
+            "window": [reader.first, n, config.every],
             "fps": fps,
         }
-        shots = stage("segments", lambda: find_segments(reader))
+        shots = stage(
+            "segments",
+            lambda: find_segments(reader) if config.shots is None else config.shots,
+        )
         detector = (
             config.detector
             if config.detector is not None
@@ -378,7 +386,12 @@ def run_extract(
                 suffixes=("", "_image"),
             )
             return assign_roles(
-                colour[["track_id", "L", "a", "b"]], pos, length, width, pitch.sport
+                colour[["track_id", "L", "a", "b"]],
+                pos,
+                length,
+                width,
+                pitch.sport,
+                config.kits,
             )
 
         roles, colours = stage("roles", teams)
@@ -429,7 +442,7 @@ def run_extract(
             pitch.length,
             pitch.width,
             source_video=str(Path(video).resolve()),
-            video_start_s=reader.first / fps,
+            video_start_s=reader.start_s,
             home_attacks=config.home_attacks,
             sport=pitch.sport,
             in_goal=pitch.in_goal,

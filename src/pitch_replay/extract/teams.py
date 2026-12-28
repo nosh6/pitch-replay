@@ -46,11 +46,28 @@ def track_colours(
     )
 
 
+KIT_HUE_LIMIT = 15.0  # Lab a/b distance
+
+
 def _hex(lab):
     rgb = cv2.cvtColor(np.array([[lab]], np.float32), cv2.COLOR_LAB2RGB)[0, 0]
     return "#" + "".join(
         f"{v:02X}" for v in np.clip(np.rint(rgb * 255), 0, 255).astype(int)
     )
+
+
+def _roles_from_kits(result, colours, kits):
+    """Nearest known kit; a hue far from both belongs to an official."""
+    names = ["home", "away"]
+    known = np.array([kits[k] for k in names], float)
+    lab = colours[["L", "a", "b"]].to_numpy(float)
+    distance = np.linalg.norm(lab[:, None] - known[None], axis=2)
+    hue = np.linalg.norm(lab[:, None, 1:] - known[None, :, 1:], axis=2)
+    role = np.array(names)[distance.argmin(axis=1)]
+    role[hue.min(axis=1) > KIT_HUE_LIMIT] = "referee"
+    assigned = dict(zip(colours.track_id, role))
+    result["role"] = result.track_id.map(assigned).fillna("unknown")
+    return result, {f"{k}_colour": _hex(kits[k]) for k in names}
 
 
 def assign_roles(
@@ -59,6 +76,7 @@ def assign_roles(
     pitch_length: float = 105.0,
     pitch_width: float = 68.0,
     sport: str = "football",
+    kits: dict | None = None,
 ) -> tuple[pd.DataFrame, dict]:
     defaults = {
         "home_colour": DEFAULT_TEAM_COLOURS["home"],
@@ -80,6 +98,8 @@ def assign_roles(
         .drop_duplicates("track_id")
     )
     result = pd.DataFrame({"track_id": allowed, "role": "unknown"})
+    if kits is not None:
+        return _roles_from_kits(result, c, kits)
     if len(allowed) < 6 or len(c) < 6:
         return result, defaults
     features = c[["L", "a", "b"]].to_numpy()

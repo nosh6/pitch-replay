@@ -309,6 +309,95 @@ class Scenery:
         return best
 
 
+    def save(self, path):
+        count = [len(v[1]) for v in self.views]
+        np.savez_compressed(
+            path,
+            count=count,
+            rotation=np.array([v[0].rotation for v in self.views]),
+            focal=np.array([v[0].focal for v in self.views]),
+            rays=np.concatenate([v[1] for v in self.views]).astype(np.float32),
+            # RootSIFT components lie in 0..1 and lose nothing useful in 8 bits.
+            features=np.concatenate(
+                [np.clip(v[2] * 255, 0, 255).round().astype(np.uint8) for v in self.views]
+            ),
+        )
+
+    def load(self, path):
+        with np.load(path, allow_pickle=False) as data:
+            ends = np.cumsum(data["count"])
+            rays, features = data["rays"], data["features"]
+            for i, end in enumerate(ends):
+                part = slice(end - data["count"][i], end)
+                pose = Pose(data["rotation"][i], float(data["focal"][i]))
+                known = features[part].astype(np.float32) / 255
+                self.views.append((pose, rays[part].astype(float), known, None))
+        return self
+
+
+class CameraTracker:
+    """Follows the camera through a video, one frame after the other.
+
+    Each frame is matched with the previous one, then with known views, and
+    aligned with the painted lines. A frame that matches nothing comes from
+    another camera, a replay effect or a graphic, and gets no pose.
+    """
+
+    WIDTH = 960  # lines measure to about 0.4 px here, and it is four times faster
+
+    def __init__(self, camera: Camera, scenery: Scenery, ignore=(), retry: int = 3):
+        self.camera, self.scenery = camera, scenery
+        self.solver = LineSolver(camera)
+        self.ignore = ignore  # overlays, as fractions of the image (x1, y1, x2, y2)
+        self.retry = retry
+        self.last = None  # view of the previous solved frame
+        self.missed = 0
+
+    def step(self, image):
+        """(pose, report) or None."""
+        height, width = image.shape[:2]
+        size = (self.WIDTH, round(height * self.WIDTH / width))
+        small = cv2.resize(image, size, interpolation=cv2.INTER_AREA)
+        overlays = [np.multiply(box, [*size, *size]) for box in self.ignore]
+        # While away from the camera, look for it again only now and then.
+        if self.last is None and self.missed % self.retry:
+            self.missed += 1
+            return None
+        described = self.scenery.describe(small, ignore=overlays)
+        found = None
+        if self.last is not None:
+            near = Scenery.__new__(Scenery)
+            near.camera, near.views = self.camera, [self.last]
+            found = near.locate(described, [0], minimum=40)
+            if found is None:
+                nearest = self.scenery.nearest(self.last[0], 4)
+                found = self.scenery.locate(described, nearest)
+        if found is None:
+            count = len(self.scenery.views)
+            found = self.scenery.locate(described, range(count), minimum=30)
+        solved = None if found is None else self._align(small, overlays, found)
+        if solved is None:
+            self.last, self.missed = None, self.missed + 1
+            return None
+        self.missed = 0
+        store = Scenery.__new__(Scenery)
+        store.camera, store.views = self.camera, []
+        store.add(described, solved[0])
+        self.last = store.views[0]
+        return solved
+
+    def _align(self, small, overlays, found):
+        pose, matches, rays = found
+        pose, report = self.solver.solve(small, pose, overlays, radius=8, rays=rays)
+        report["matches"] = matches
+        two_ways = report["lines"] >= 3 and report["directions"] == 2
+        good = two_ways and report["share"] > 0.35 and report["median_px"] < 1.5
+        # Few lines in view: trust the scenery, if it is well supported and the
+        # paint does not contradict it.
+        fair = matches >= 80 and report["share"] > 0.25 and report["median_px"] < 2
+        return (pose, report) if good or fair else None
+
+
 def _orient(rays, ideal, tolerance=0.004, rounds=300):
     """Rotation and zoom from pitch directions seen at ideal points (RANSAC).
 
