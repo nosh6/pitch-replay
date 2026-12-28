@@ -235,3 +235,21 @@ def write_match(
     (out_dir / "match.js").write_text(_script("MATCH", match), encoding="utf-8")
     (out_dir / "index.html").write_text(page, encoding="utf-8")
     return out_dir / "index.html"
+
+
+def write_report(
+    stats: dict,
+    page: Path,
+    title: str | None = None,
+    intro: str | None = None,
+    lang: str = "en",
+) -> Path:
+    """One self-contained page for the figures of `match stats`."""
+    data = {"stats": stats, "title": title, "intro": intro, "lang": lang}
+    template = files(__package__).joinpath("report.html").read_text(encoding="utf-8")
+    page = Path(page)
+    page.parent.mkdir(parents=True, exist_ok=True)
+    page.write_text(
+        template.replace("/*DATA*/", _script("REPORT", data)), encoding="utf-8"
+    )
+    return page

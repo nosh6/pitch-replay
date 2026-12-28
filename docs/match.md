@@ -11,6 +11,7 @@ pitch-replay match scan MATCH.mp4 --setup match.json -o build/scan
 pitch-replay match kits MATCH.mp4 --setup match.json --scan build/scan -o kits.pt
 pitch-replay match clips MATCH.mp4 --setup match.json --scan build/scan -o build/clips
 pitch-replay match stats build/clips/* --setup match.json -o build/stats.json
+pitch-replay match report build/stats.json -o build/report.html
 ```
 
 - `scan` is the slow step: about 3 to 4 analysed frames a second on four
@@ -25,6 +26,7 @@ pitch-replay match stats build/clips/* --setup match.json -o build/stats.json
   `render`, `stats` and `web` open them. Their times count from the start of the
   whole video.
 - `stats` writes team figures over all clips.
+- `report` puts them on one web page that works offline (`--lang fr` for French).
 
 ## The setup file
 

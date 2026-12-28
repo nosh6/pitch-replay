@@ -3,6 +3,7 @@ import pandas as pd
 import pytest
 
 from pitch_replay.match_stats import entries_22, match_summary, territory
+from pitch_replay.web import write_report
 from pitch_replay.tracking import FRAME_COLUMNS, Clip, MatchMeta, Segment, TeamMeta, save_clip
 
 FPS = 6.0
@@ -57,4 +58,9 @@ def test_summary_measures_running_from_saved_clips(tmp_path):
     assert result["running"]["home"]["metres_per_player_minute"] == pytest.approx(180, rel=0.01)
     assert result["running"]["home"]["high_speed_metres_per_player_minute"] == 0
     assert result["running"]["away"]["high_speed_metres_per_player_minute"] == pytest.approx(360, rel=0.01)
+    assert [o["t"] for o in result["outline"]] == [30.0, 35.0]
+    result["teams"]["home"] = "</script>A"
+    page = write_report(result, tmp_path / "site" / "report.html", intro="Test", lang="fr")
+    text = page.read_text()
+    assert "window.REPORT=" in text and "</script>A" not in text
     assert result["phases"][0]["x"] is not None and result["phases"][1]["x"] is None

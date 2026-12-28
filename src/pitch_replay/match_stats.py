@@ -206,6 +206,21 @@ def locate_phases(line: pd.DataFrame, phases: pd.DataFrame) -> pd.DataFrame:
     return result
 
 
+def outline(line: pd.DataFrame, step_s: float = 5.0) -> list[dict]:
+    """Where play is every few seconds, with home always attacking right."""
+    known = line.loc[line.home_sign.ne(0)]
+    slots = known.groupby((known.t // step_s).astype(int))
+    return [
+        {
+            "t": float(slot * step_s),
+            "x": round(float((part.x * part.home_sign).median()), 1),
+            "y": round(float((part.y * part.home_sign).median()), 1),
+            "active": bool(part.active.mean() >= 0.5),
+        }
+        for slot, part in slots
+    ]
+
+
 def match_summary(folders, events=None, phases=None, half_time_s=None) -> dict:
     """Everything above for the clips in `folders`, as plain JSON values."""
     clips = [load_clip(Path(folder)) for folder in folders]
@@ -218,7 +233,17 @@ def match_summary(folders, events=None, phases=None, half_time_s=None) -> dict:
     if half_time_s is not None:
         halves["first_half"] = line.loc[line.t < half_time_s]
         halves["second_half"] = line.loc[line.t >= half_time_s]
+    meta = clips[0].meta
     result = {
+        "teams": {"home": meta.home.name, "away": meta.away.name},
+        "pitch": {
+            "length": length,
+            "width": meta.pitch_width,
+            "in_goal": meta.in_goal,
+        },
+        "half_time_s": half_time_s,
+        "events": [] if events is None else events.to_dict("records"),
+        "outline": outline(line),
         "filmed_s": float(line.duration.sum()),
         "in_play_s": float(line.duration[line.active].sum()),
         "territory": {name: territory(part, length) for name, part in halves.items()},
