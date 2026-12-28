@@ -154,6 +154,7 @@ class OpenVinoDetector:
         ball_conf: float = 0.15,
         overlap: float = 0.7,
         stock_ball: bool = False,
+        threads: int = 0,
     ):
         self.people = Path(people)
         self.ball = None if ball is None else Path(ball)
@@ -162,6 +163,7 @@ class OpenVinoDetector:
         self.person_conf, self.ball_conf = person_conf, ball_conf
         self.overlap = overlap  # merges two classes given to one person
         self.stock_ball = stock_ball  # ball confidences are those of COCO weights
+        self.threads = threads  # 0 uses every core
         self._models = None
 
     def _load(self):
@@ -171,6 +173,10 @@ class OpenVinoDetector:
             except ImportError as exc:
                 raise ImportError("This detector needs: pip install openvino") from exc
             core = openvino.Core()
+            # Without this, processes sharing the work all pin to the same cores.
+            core.set_property("CPU", {"ENABLE_CPU_PINNING": False})
+            if self.threads:
+                core.set_property("CPU", {"INFERENCE_NUM_THREADS": self.threads})
             self._models = [
                 (core.compile_model(core.read_model(str(path)), "CPU"), classes)
                 for path, classes in (

@@ -1,0 +1,236 @@
+"""Team statistics over a whole match, from many clips of one video.
+
+A broadcast hides the ball in most frames and never shows all thirty players.
+These figures therefore rest on where play is and how players move, and count
+only what was filmed. Times are seconds of the source video.
+"""
+
+from pathlib import Path
+
+import numpy as np
+import pandas as pd
+
+from .events import POINTS
+from .sports import RUGBY_22
+from .stats import smoothed_speed
+from .tracking import Clip, load_clip
+
+TEAMS = ("home", "away")
+PLAY_RADIUS_M = 6.0
+MIN_VISIBLE = 8  # players needed to say where play is
+ACTIVE_MPS = 1.3  # median speed that separates play from stoppages
+HIGH_SPEED_MPS = 5.5
+SPRINT_MPS = 7.0
+ENTRY_MIN_S = 2.0
+ENTRY_GAP_S = 12.0  # back within this time, it is the same visit
+SCORE_WINDOW_S = 20.0  # a try or kick this soon after a visit belongs to it
+
+
+def play_position(clip: Clip) -> pd.DataFrame:
+    """Where play is: the ball if seen, otherwise the thickest group of players."""
+    rows = []
+    for frame, group in clip.frames.groupby("frame"):
+        ball = group.loc[group.role.eq("ball")]
+        people = group.loc[group.role.isin(TEAMS), ["x", "y"]].to_numpy(float)
+        if len(ball):
+            place = ball[["x", "y"]].to_numpy(float)[0]
+        elif len(people) >= MIN_VISIBLE:
+            apart = np.linalg.norm(people[:, None] - people[None], axis=2)
+            near = apart <= PLAY_RADIUS_M
+            place = people[near[near.sum(axis=1).argmax()]].mean(axis=0)
+        else:
+            continue
+        rows.append((int(frame), *place))
+    result = pd.DataFrame(rows, columns=["frame", "x", "y"])
+    window = max(1, round(1.5 * clip.meta.fps))
+    for axis in ("x", "y"):
+        result[axis] = result[axis].rolling(window, center=True, min_periods=1).median()
+    return result
+
+
+def timeline(clip: Clip) -> pd.DataFrame:
+    """One row per frame: time, place, who attacks right, and whether play is on."""
+    result = play_position(clip)
+    speed = smoothed_speed(clip).groupby("frame").speed_mps.median()
+    window = max(1, round(3 * clip.meta.fps))
+    pace = result.frame.map(speed).rolling(window, center=True, min_periods=1).mean()
+    result["active"] = (pace >= ACTIVE_MPS).to_numpy()
+    result["t"] = (clip.meta.video_start_s or 0) + result.frame / clip.meta.fps
+    result["duration"] = 1 / clip.meta.fps
+    result["home_sign"] = {"right": 1, "left": -1}.get(clip.meta.home_attacks, 0)
+    return result
+
+
+def territory(line: pd.DataFrame, length: float) -> dict:
+    """Seconds of play in each zone, seen from the attacking team."""
+    playing = line.loc[line.active & line.home_sign.ne(0)]
+    result = {}
+    for team, side in zip(TEAMS, (1, -1)):
+        depth = length / 2 - playing.x * playing.home_sign * side
+        total = playing.duration.sum()
+        result[team] = {
+            "opposition_half_s": float(playing.duration[depth < length / 2].sum()),
+            "opposition_22_s": float(playing.duration[depth < RUGBY_22].sum()),
+            "opposition_half_share": (
+                float(playing.duration[depth < length / 2].sum() / total)
+                if total
+                else None
+            ),
+        }
+    return result
+
+
+def entries_22(line: pd.DataFrame, length: float, events=None) -> pd.DataFrame:
+    """Visits of play to each 22, with the points scored during them.
+
+    A visit counts for the team attacking that goal line, whoever has the ball.
+    """
+    rows = []
+    known = line.loc[line.home_sign.ne(0)].sort_values("t")
+    for team, side in zip(TEAMS, (1, -1)):
+        depth = length / 2 - known.x * known.home_sign * side
+        inside = known.loc[depth < RUGBY_22]
+        if inside.empty:
+            continue
+        visit = (inside.t.diff() > ENTRY_GAP_S).cumsum()
+        for _, part in inside.groupby(visit):
+            if part.duration.sum() < ENTRY_MIN_S or not part.active.any():
+                continue
+            rows.append((team, part.t.iloc[0], part.t.iloc[-1], part.duration.sum()))
+    result = pd.DataFrame(rows, columns=["team", "start_s", "end_s", "seen_s"])
+    result = result.sort_values("start_s").reset_index(drop=True)
+    result["points"] = 0
+    if events is None:
+        return result
+    for event in events.itertuples():
+        points = POINTS.get(event.type, 0)
+        same = result.index[
+            result.team.eq(event.team) & (result.start_s <= event.t + SCORE_WINDOW_S)
+        ]
+        # Conversions follow their try by a minute or more.
+        if points and len(same):
+            late = event.t - result.end_s[same[-1]]
+            if late <= (150 if event.type == "conversion" else SCORE_WINDOW_S):
+                result.loc[same[-1], "points"] += points
+    return result
+
+
+def running(clips) -> dict:
+    """Distance per player-minute, fast running and top speed, per team."""
+    result = {}
+    parts = {team: [] for team in TEAMS}
+    for clip in clips:
+        roles = clip.frames.drop_duplicates("track_id").set_index("track_id").role
+        speed = smoothed_speed(clip).dropna()
+        speed["role"] = speed.track_id.map(roles)
+        speed["duration"] = 1 / clip.meta.fps
+        speed["run"] = _runs(speed, clip.meta.fps)
+        for team in TEAMS:
+            parts[team].append(speed.loc[speed.role.eq(team)])
+    for team, tables in parts.items():
+        minutes = sum(p.duration.sum() for p in tables) / 60
+        if not minutes:
+            continue
+        metres = sum((p.speed_mps * p.duration).sum() for p in tables)
+        fast = sum(
+            (p.speed_mps * p.duration)[p.speed_mps >= HIGH_SPEED_MPS].sum()
+            for p in tables
+        )
+        peaks = np.concatenate([p.groupby("run").speed_mps.max() for p in tables])
+        result[team] = {
+            "player_minutes_measured": float(minutes),
+            "metres_per_player_minute": float(metres / minutes),
+            "high_speed_metres_per_player_minute": float(fast / minutes),
+            "sprints": int((peaks >= SPRINT_MPS).sum()),
+        }
+    return result
+
+
+def _runs(speed, fps):
+    """Number of each uninterrupted stretch above high speed, lasting 1 s or more."""
+    fast = speed.speed_mps.ge(HIGH_SPEED_MPS)
+    speed = speed.sort_values(["track_id", "frame"])
+    fast = fast.loc[speed.index]
+    new = (
+        fast.ne(fast.shift())
+        | speed.track_id.ne(speed.track_id.shift())
+        | speed.frame.diff().ne(1)
+    )
+    number = new.cumsum()
+    long = number.map(number.value_counts()) >= round(fps)
+    return number.where(fast & long)
+
+
+def shape(clips) -> dict:
+    """Median width and depth of the visible players of each team during play."""
+    values = {team: [] for team in TEAMS}
+    for clip in clips:
+        line = timeline(clip)
+        active = set(line.frame[line.active])
+        people = clip.frames.loc[clip.frames.frame.isin(active)]
+        for team in TEAMS:
+            groups = people.loc[people.role.eq(team)].groupby("frame")
+            size = groups.size()
+            spread = groups[["x", "y"]].quantile(0.95) - groups[["x", "y"]].quantile(0.05)
+            values[team].append(spread.loc[size >= MIN_VISIBLE])
+    result = {}
+    for team, tables in values.items():
+        table = pd.concat(tables) if tables else pd.DataFrame()
+        if len(table):
+            result[team] = {
+                "depth_m": float(table.x.median()),
+                "width_m": float(table.y.median()),
+            }
+    return result
+
+
+def load_phases(path: Path) -> pd.DataFrame:
+    """Hand-dated set pieces: start_s, end_s, type and team (may be empty)."""
+    phases = pd.read_csv(path)
+    missing = {"start_s", "end_s", "type", "team"} - set(phases.columns)
+    if missing:
+        raise ValueError(f"phases file lacks columns: {', '.join(sorted(missing))}")
+    return phases
+
+
+def locate_phases(line: pd.DataFrame, phases: pd.DataFrame) -> pd.DataFrame:
+    """Place of each hand-dated set piece, when its moment was filmed wide."""
+    result = phases.copy()
+    for i, phase in phases.iterrows():
+        seen = line.loc[line.t.between(phase.start_s, phase.end_s)]
+        result.loc[i, ["x", "y"]] = seen[["x", "y"]].median() if len(seen) else np.nan
+        result.loc[i, "home_sign"] = seen.home_sign.iloc[0] if len(seen) else np.nan
+    return result
+
+
+def match_summary(folders, events=None, phases=None, half_time_s=None) -> dict:
+    """Everything above for the clips in `folders`, as plain JSON values."""
+    clips = [load_clip(Path(folder)) for folder in folders]
+    if not clips:
+        raise ValueError("No clip to summarise")
+    length = clips[0].meta.pitch_length
+    line = pd.concat([timeline(clip) for clip in clips]).sort_values("t")
+    entries = entries_22(line, length, events)
+    halves = {"match": line}
+    if half_time_s is not None:
+        halves["first_half"] = line.loc[line.t < half_time_s]
+        halves["second_half"] = line.loc[line.t >= half_time_s]
+    result = {
+        "filmed_s": float(line.duration.sum()),
+        "in_play_s": float(line.duration[line.active].sum()),
+        "territory": {name: territory(part, length) for name, part in halves.items()},
+        "entries_22": {
+            team: {
+                "count": int(entries.team.eq(team).sum()),
+                "points": int(entries.points[entries.team.eq(team)].sum()),
+            }
+            for team in TEAMS
+        },
+        "entries": entries.to_dict("records"),
+        "running": running(clips),
+        "shape": shape(clips),
+    }
+    if phases is not None:
+        placed = locate_phases(line, phases)
+        result["phases"] = placed.astype(object).where(placed.notna(), None).to_dict("records")
+    return result

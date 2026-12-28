@@ -84,6 +84,27 @@ def _parser():
     web.add_argument("--title", help="default: the video's file name")
     web.add_argument("--lang", choices=LANGUAGES, default="en")
 
+    match = sub.add_parser("match", help="analyse a whole match, one fixed camera")
+    steps = match.add_subparsers(dest="step", required=True)
+    for step, text in (
+        ("scan", "record camera poses and detections; slow, resumes, shareable"),
+        ("clips", "build one clip per continuous shot from the scan"),
+        ("stats", "team statistics over all clips"),
+    ):
+        p = steps.add_parser(step, help=text)
+        p.add_argument("--setup", type=Path, required=True, help="match setup JSON")
+        p.add_argument("-o", type=Path, required=True)
+        if step == "stats":
+            p.add_argument("folders", type=Path, nargs="+", metavar="clip")
+            continue
+        p.add_argument("video", type=Path)
+        p.add_argument("--start", type=float, default=0.0)
+        p.add_argument("--end", type=float)
+        if step == "scan":
+            p.add_argument("--jobs", type=int, help="processes; default: one per core")
+        else:
+            p.add_argument("--scan", type=Path, nargs="+", required=True)
+
     for command in ("calibrate", "extract"):
         p = sub.add_parser(command)
         p.add_argument("video", type=Path)
@@ -112,6 +133,43 @@ def _parser():
             p.add_argument("--no-cache", action="store_true")
             p.add_argument("--home-attacks", choices=["left", "right"])
     return parser
+
+
+def _match_command(args):
+    from .extract.match import MatchSetup, assemble, load_camera, scan
+
+    def progress(text):
+        print(text, flush=True)
+
+    setup = MatchSetup.load(args.setup)
+    if args.step == "scan":
+        scan(args.video, args.o, setup.scan, args.start, args.end, args.jobs, progress)
+    elif args.step == "clips":
+        assemble(
+            args.video,
+            args.scan,
+            args.o,
+            load_camera(setup.scan.camera),
+            setup.kits,
+            names=setup.names,
+            every=setup.scan.every,
+            half_time_s=setup.half_time_s,
+            home_attacks=setup.home_attacks,
+            stock_ball=setup.stock_ball,
+            max_shot_s=setup.max_clip_s,
+            only=(args.start, float("inf") if args.end is None else args.end),
+            progress=progress,
+        )
+    else:
+        from .match_stats import load_phases, match_summary
+
+        result = match_summary(
+            args.folders,
+            None if setup.events is None else load_events(setup.events),
+            None if setup.phases is None else load_phases(setup.phases),
+            setup.half_time_s,
+        )
+        args.o.write_text(json.dumps(result, indent=2, ensure_ascii=False) + "\n")
 
 
 def _requested_pitch(args):
@@ -223,6 +281,8 @@ def main(argv: list[str] | None = None) -> int:
                 import_open_data(args.provider, args.match_id, args.start, args.end),
                 args.o,
             )
+        elif args.command == "match":
+            _match_command(args)
         elif args.command in ("calibrate", "extract"):
             _extract_command(args)
         elif args.command == "web":

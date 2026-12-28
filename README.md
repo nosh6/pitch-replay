@@ -278,6 +278,13 @@ error; four-point fits and one-sided propagation report unknown error.
 Unusable segments distinguish camera-away shots from missing pitch mapping. [Extension examples](docs/extending.md)
 cover detectors, pitch mappers, stats and renderer layers.
 
+## Analyse a whole match
+
+When one fixed camera films the match, `match` follows it by itself, skips
+close-ups and graphics, and gives statistics over all the wide shots. It needs a
+measured camera and a set of known views; [the guide](docs/match.md) explains
+both, what the figures mean and what they cannot say.
+
 ## Licence and troubleshooting
 
 The project is MIT. Neither the default nor extract install imports a GPL/AGPL

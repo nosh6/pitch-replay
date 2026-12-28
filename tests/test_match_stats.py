@@ -1,0 +1,60 @@
+import numpy as np
+import pandas as pd
+import pytest
+
+from pitch_replay.match_stats import entries_22, match_summary, territory
+from pitch_replay.tracking import FRAME_COLUMNS, Clip, MatchMeta, Segment, TeamMeta, save_clip
+
+FPS = 6.0
+
+
+def line(times, x, sign=1):
+    return pd.DataFrame(
+        {"t": times, "x": x, "y": 0.0, "active": True, "duration": 1.0, "home_sign": sign}
+    )
+
+
+def test_visits_merge_short_absences_and_take_the_points():
+    times = np.arange(0.0, 200.0)
+    x = np.zeros(200)
+    x[20:30] = 35  # home attacks right: opposition 22 starts at x = 28
+    x[35:40] = 40  # back 5 s later
+    x[100:110] = -40
+    events = pd.DataFrame(
+        {"t": [45.0, 100.0, 105.0], "team": ["home", "home", "home"],
+         "type": ["try", "conversion", "penalty_goal"]}
+    )
+    found = entries_22(line(times, x), 100.0, events)
+    assert found.team.tolist() == ["home", "away"]
+    assert found.points.tolist() == [7, 0]
+
+
+def test_territory_follows_the_direction_of_attack():
+    table = pd.concat([line([0, 1, 2], 10.0), line([3], 10.0, sign=-1)])
+    result = territory(table, 100.0)
+    assert result["home"]["opposition_half_share"] == pytest.approx(0.75)
+    assert result["away"]["opposition_half_share"] == pytest.approx(0.25)
+
+
+def test_summary_measures_running_from_saved_clips(tmp_path):
+    n, rows = 60, []
+    for player in range(20):
+        role = "home" if player < 10 else "away"
+        speed = 3.0 if role == "home" else 6.0
+        for f in range(n):
+            rows.append(
+                (f, f / FPS, player + 1, role, speed * f / FPS, player * 2.0 - 20, True, 1.0)
+            )
+    meta = MatchMeta(
+        FPS, TeamMeta("A", "#112233"), TeamMeta("B", "#DDEEFF"), "test", n,
+        [Segment(0, n - 1, True, None)], 100.0, 70.0, video_start_s=30.0,
+        home_attacks="right", sport="rugby", in_goal=10.0,
+    )
+    save_clip(Clip(meta, pd.DataFrame(rows, columns=FRAME_COLUMNS)), tmp_path / "clip")
+    phases = pd.DataFrame({"start_s": [31, 500], "end_s": [33, 510], "type": "scrum", "team": "home"})
+    result = match_summary([tmp_path / "clip"], phases=phases)
+    assert result["filmed_s"] == pytest.approx(10.0)
+    assert result["running"]["home"]["metres_per_player_minute"] == pytest.approx(180, rel=0.01)
+    assert result["running"]["home"]["high_speed_metres_per_player_minute"] == 0
+    assert result["running"]["away"]["high_speed_metres_per_player_minute"] == pytest.approx(360, rel=0.01)
+    assert result["phases"][0]["x"] is not None and result["phases"][1]["x"] is None

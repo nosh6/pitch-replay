@@ -106,7 +106,7 @@ def image_to_pitch(camera: Camera, pose: Pose, width, height):
     """Homography for undistorted pixels, as `FrameMapping.H` expects, or None.
 
     The dome is not a plane. Fitting the homography to the visible part of the
-    surface keeps the difference to a few centimetres.
+    surface keeps the difference under 20 cm.
     """
     half = camera.pitch.playing_length / 2 + 3, camera.pitch.width / 2 + 3
     x, y = np.meshgrid(np.linspace(-half[0], half[0], 45), np.linspace(-half[1], half[1], 31))

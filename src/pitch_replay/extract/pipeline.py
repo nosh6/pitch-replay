@@ -52,6 +52,7 @@ class ExtractConfig:
     # Lab torso colours {"home": (L, a, b), "away": (L, a, b)}. They keep team
     # names stable between separately extracted passages of one match.
     kits: dict | None = None
+    names: tuple[str, str] = ("Home", "Away")
 
 
 def _settings(value):
@@ -459,8 +460,8 @@ def run_extract(
             )
         meta = MatchMeta(
             fps,
-            TeamMeta("Home", colours["home_colour"]),
-            TeamMeta("Away", colours["away_colour"]),
+            TeamMeta(config.names[0], colours["home_colour"]),
+            TeamMeta(config.names[1], colours["away_colour"]),
             "Broadcast extraction: visible tracks",
             n,
             segments,
