@@ -172,7 +172,7 @@ def test_shirt_numbers_undo_a_swap_between_team_mates():
 
 
 def test_one_misread_number_changes_nothing():
-    dets, looks, truth = scene([(WHITE, (0, 10), (1, 0))], 6, 5)
+    dets, looks, _ = scene([(WHITE, (0, 10), (1, 0))], 6, 5)
     looks[::3, -2:] = 4, 0.95
     looks[10, -2:] = 17, 0.8
     found = follow(dets, looks, 6)
