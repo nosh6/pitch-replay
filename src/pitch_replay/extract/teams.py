@@ -6,6 +6,7 @@ import pandas as pd
 from sklearn.cluster import KMeans
 from ..tracking import DEFAULT_TEAM_COLOURS
 from .calibration import grass_mask
+from .kits import ROLE_CHANCES, ROLES
 from .light import light_gains, relight
 from .video import VideoReader
 
@@ -81,6 +82,7 @@ def assign_roles(
     pitch_width: float = 68.0,
     sport: str = "football",
     kits: dict | None = None,
+    chances: pd.DataFrame | None = None,
 ) -> tuple[pd.DataFrame, dict]:
     defaults = {
         "home_colour": DEFAULT_TEAM_COLOURS["home"],
@@ -102,6 +104,15 @@ def assign_roles(
         .drop_duplicates("track_id")
     )
     result = pd.DataFrame({"track_id": allowed, "role": "unknown"})
+    if chances is not None:
+        # Mean log-probability: one blurred crop cannot outvote clear ones.
+        names = chances[ROLE_CHANCES].clip(lower=0.02).apply(np.log)
+        best = names.groupby(chances.track_id).mean().to_numpy().argmax(axis=1)
+        assigned = dict(zip(np.unique(chances.track_id), np.array(ROLES)[best]))
+        result["role"] = result.track_id.map(assigned).fillna("unknown")
+        if kits is None:
+            return result, defaults
+        return result, {f"{k}_colour": _hex(kits[k]) for k in ("home", "away")}
     if kits is not None:
         return _roles_from_kits(result, c, kits)
     if len(allowed) < 6 or len(c) < 6:

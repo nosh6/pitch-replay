@@ -8,6 +8,7 @@ foreign and left out.
 ```bash
 uv pip install -e ".[dev,extract,match]"
 pitch-replay match scan MATCH.mp4 --setup match.json -o build/scan
+pitch-replay match kits MATCH.mp4 --setup match.json --scan build/scan -o kits.pt
 pitch-replay match clips MATCH.mp4 --setup match.json --scan build/scan -o build/clips
 pitch-replay match stats build/clips/* --setup match.json -o build/stats.json
 ```
@@ -16,6 +17,10 @@ pitch-replay match stats build/clips/* --setup match.json -o build/stats.json
   processor cores. It saves every minute of video, resumes after an interruption,
   and takes `--start` and `--end` (seconds) so that several computers can share a
   match. Give all their folders to `clips --scan`.
+- `kits` is optional. Under a stand, half the pitch may be in shadow, where a
+  white shirt looks darker than a navy one in the sun. This step takes the people
+  whose colour is clear once the light is evened out, and trains a small network
+  on them (under a minute). Name the result as `kit_weights` in the setup.
 - `clips` writes one ordinary extraction folder per continuous shot. `view`,
   `render`, `stats` and `web` open them. Their times count from the start of the
   whole video.
@@ -35,9 +40,12 @@ Paths are relative to the file itself.
 | `every` | analyse one source frame in N; 4 gives 6 a second from 24 |
 | `ignore` | overlays such as a logo, as fractions of the image: x1, y1, x2, y2 |
 | `kits` | CIELAB torso colour of `home` and `away`, valid for the whole match |
+| `kit_weights` | network made by `match kits`; without it, the colours decide |
 | `names`, `half_time_s`, `home_attacks` | team names, half-time, and direction before it |
 | `max_clip_s` | longest clip; a longer shot is cut into equal parts |
 | `events`, `phases` | optional hand-coded CSV files, in seconds of the video |
+
+A machine without a desktop also needs the system packages `libegl1` and `libgl1`.
 
 Weights and footage stay out of the repository.
 

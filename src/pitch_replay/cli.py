@@ -88,6 +88,7 @@ def _parser():
     steps = match.add_subparsers(dest="step", required=True)
     for step, text in (
         ("scan", "record camera poses and detections; slow, resumes, shareable"),
+        ("kits", "teach the look of both teams from the scan"),
         ("clips", "build one clip per continuous shot from the scan"),
         ("stats", "team statistics over all clips"),
     ):
@@ -98,12 +99,13 @@ def _parser():
             p.add_argument("folders", type=Path, nargs="+", metavar="clip")
             continue
         p.add_argument("video", type=Path)
+        if step != "scan":
+            p.add_argument("--scan", type=Path, nargs="+", required=True)
+        if step == "kits":
+            continue
         p.add_argument("--start", type=float, default=0.0)
         p.add_argument("--end", type=float)
-        if step == "scan":
-            p.add_argument("--jobs", type=int, help="processes; default: one per core")
-        else:
-            p.add_argument("--scan", type=Path, nargs="+", required=True)
+        p.add_argument("--jobs", type=int, help="processes; default: one per core")
 
     for command in ("calibrate", "extract"):
         p = sub.add_parser(command)
@@ -136,7 +138,7 @@ def _parser():
 
 
 def _match_command(args):
-    from .extract.match import MatchSetup, assemble, load_camera, scan
+    from .extract.match import MatchSetup, assemble, learn_kits, scan
 
     def progress(text):
         print(text, flush=True)
@@ -145,21 +147,10 @@ def _match_command(args):
     if args.step == "scan":
         scan(args.video, args.o, setup.scan, args.start, args.end, args.jobs, progress)
     elif args.step == "clips":
-        assemble(
-            args.video,
-            args.scan,
-            args.o,
-            load_camera(setup.scan.camera),
-            setup.kits,
-            names=setup.names,
-            every=setup.scan.every,
-            half_time_s=setup.half_time_s,
-            home_attacks=setup.home_attacks,
-            stock_ball=setup.stock_ball,
-            max_shot_s=setup.max_clip_s,
-            only=(args.start, float("inf") if args.end is None else args.end),
-            progress=progress,
-        )
+        only = args.start, float("inf") if args.end is None else args.end
+        assemble(args.video, args.scan, args.o, setup, only, args.jobs, progress)
+    elif args.step == "kits":
+        learn_kits(args.video, args.scan, setup, args.o, progress=progress)
     else:
         from .match_stats import load_phases, match_summary
 

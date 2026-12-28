@@ -17,6 +17,7 @@ from sklearn.linear_model import LogisticRegression
 from ..tracking import Segment
 from .calibration import FrameMapping, grass_mask
 from .detect import DET_COLUMNS
+from .kits import ROLE_CHANCES
 from .light import light_gains, relight
 from .video import VideoReader
 
@@ -32,6 +33,7 @@ B_EDGES = (-8, 12)
 N_BINS = (len(L_EDGES) + 1) * (len(A_EDGES) + 1) * (len(B_EDGES) + 1)
 N_LOOK = 3 * len(BANDS)
 KIT_CERTAINTY = 0.9
+READER_CERTAINTY = 0.8
 SHIRT_GATE = 40.0  # CIELAB distance no single shirt covers, shade included
 KIT_GAP = 22.0  # nearer than this, two shirt clusters are one kit in two lights
 KIT_MARGIN = 14.0  # a shirt this much nearer to one kit certainly wears it
@@ -117,8 +119,12 @@ def person_kits(dets: pd.DataFrame, looks: np.ndarray) -> np.ndarray:
     """Kit number of each person, or -1 when in doubt.
 
     Clearly visible, upright people teach what each kit looks like as a whole,
-    which then recognises players who bend, kneel or push.
+    which then recognises players who bend, kneel or push. A `KitReader` run
+    before tracking leaves its own answers in the columns ROLE_CHANCES.
     """
+    if set(ROLE_CHANCES) <= set(dets.columns):
+        chance = dets[ROLE_CHANCES].to_numpy(float)
+        return np.where(chance.max(axis=1) >= READER_CERTAINTY, chance.argmax(axis=1), -1)
     kits = shirt_kits(looks)
     tall = (dets.y2 - dets.y1) > 1.9 * (dets.x2 - dets.x1)
     # Scaled so that the default penalty still allows confident answers.

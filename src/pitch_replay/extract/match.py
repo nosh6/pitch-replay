@@ -32,6 +32,7 @@ from .camera import (
     straighten,
 )
 from .detect import DET_COLUMNS, OpenVinoDetector
+from .kits import ROLES, KitReader, crops_of, sure_roles, train
 from .pipeline import ExtractConfig, run_extract
 from .video import VideoReader
 
@@ -284,76 +285,114 @@ class Recorded:
         return kept.reset_index(drop=True)
 
 
+def _build(job):
+    """Extract one shot in its own process."""
+    import torch
+
+    threads, video, folder, camera, known, local, config = job
+    torch.set_num_threads(threads)
+    cv2.setNumThreads(threads)
+    with VideoReader(video) as reader:
+        size = reader.info.width, reader.info.height
+    local = complete_boxes(local, camera, known, *size)
+    config.detector = Recorded(local, config.detector)
+    clip = run_extract(video, folder, config)
+    frames = clip.meta.n_frames
+    return folder, {
+        "folder": folder.name,
+        "start_s": round(clip.meta.video_start_s, 2),
+        "duration_s": round(frames / clip.meta.fps, 2),
+        "people_per_frame": round(clip.frames.role.ne("ball").sum() / frames, 1),
+        "ball_share": round(float(clip.frames.role.eq("ball").sum() / frames), 3),
+    }
+
+
 def assemble(
     video: Path,
     scans,
     out_dir: Path,
-    camera: Camera,
-    kits: dict,
-    names: tuple[str, str] = ("Home", "Away"),
-    every: int = 4,
-    half_time_s: float | None = None,
-    home_attacks: str | None = None,
-    stock_ball: bool = False,
-    max_shot_s: float | None = None,
-    only=None,
+    setup: "MatchSetup",
+    only: tuple[float, float] | None = None,
+    jobs: int | None = None,
     progress: Callable[[str], None] | None = None,
 ) -> list[Path]:
     """One extraction folder per shot, named after its start in the video.
 
-    `home_attacks` is the direction before `half_time_s`; it flips afterwards.
     `only` is a time window in seconds, to share the work or try a passage.
     """
     poses, dets = read_scan(scans)
+    camera, every = load_camera(setup.scan.camera), setup.scan.every
     with VideoReader(video) as reader:
-        fps, width, height = reader.info.fps, reader.info.width, reader.info.height
-    index, folders = [], []
-    for first, last in split_shots(find_shots(poses, every, fps), fps, every, max_shot_s):
-        start, end = first / fps, (last + 1) / fps
-        if only is not None and not only[0] <= start < only[1]:
-            continue
-        folder = Path(out_dir) / f"{int(start) // 60:02d}m{int(start) % 60:02d}"
-        side = home_attacks
-        if side and half_time_s is not None and start >= half_time_s:
-            side = {"left": "right", "right": "left"}[side]
-        frames = (last - first) // every + 1
-        chosen = poses.loc[poses.source.between(first, last)]
-        known = {
-            (int(r.source) - first) // every: (
-                Pose(np.array([getattr(r, f"r{i}") for i in range(9)]).reshape(3, 3), r.focal),
-                r.median_px,
-            )
-            for r in chosen.itertuples()
-        }
-        local = dets.loc[dets.frame.between(first, last)].copy()
-        local["frame"] = (local.frame - first) // every
-        local = complete_boxes(local, camera, known, width, height)
-        config = ExtractConfig(
-            start_s=first / fps,
-            end_s=(last + 1) / fps,
-            detector=Recorded(local, stock_ball),
-            mapper=PoseMapper(camera, known),
-            home_attacks=side,
-            every=every,
-            shots=[Segment(0, frames - 1, True, None)],
-            kits=kits,
-            names=names,
-        )
-        clip = run_extract(video, folder, config)
-        people = clip.frames.loc[clip.frames.role.ne("ball")]
-        index.append(
-            {
-                "folder": folder.name,
-                "start_s": start,
-                "end_s": end,
-                "people_per_frame": len(people) / frames,
-                "ball_share": clip.frames.role.eq("ball").sum() / frames,
+        fps = reader.info.fps
+    shots = split_shots(find_shots(poses, every, fps), fps, every, setup.max_clip_s)
+    if only is not None:
+        shots = [s for s in shots if only[0] <= s[0] / fps < only[1]]
+    if not shots:
+        raise ValueError("No shot by the main camera in this window")
+    jobs = max(1, min(jobs or os.cpu_count() or 1, len(shots)))
+    threads = max(1, (os.cpu_count() or 1) // jobs)
+
+    def work():
+        for first, last in shots:
+            start = first / fps
+            side = setup.home_attacks
+            if side and setup.half_time_s is not None and start >= setup.half_time_s:
+                side = {"left": "right", "right": "left"}[side]
+            chosen = poses.loc[poses.source.between(first, last)]
+            turns = chosen[[f"r{i}" for i in range(9)]].to_numpy().reshape(-1, 3, 3)
+            known = {
+                (int(source) - first) // every: (Pose(turn, float(focal)), error)
+                for source, turn, focal, error in zip(
+                    chosen.source, turns, chosen.focal, chosen.median_px
+                )
             }
-        )
-        folders.append(folder)
-        if progress:
-            progress(json.dumps(index[-1]))
-    return folders
+            local = dets.loc[dets.frame.between(first, last)].copy()
+            local["frame"] = (local.frame - first) // every
+            config = ExtractConfig(
+                start_s=start,
+                end_s=(last + 1) / fps,
+                detector=setup.stock_ball,  # completed by _build
+                mapper=PoseMapper(camera, known),
+                home_attacks=side,
+                every=every,
+                shots=[Segment(0, (last - first) // every, True, None)],
+                kits=setup.kits,
+                names=setup.names,
+                kit_reader=setup.kit_weights and KitReader(setup.kit_weights),
+            )
+            name = f"{int(start) // 60:02d}m{int(start) % 60:02d}"
+            folder = Path(out_dir) / name
+            yield threads, str(video), folder, camera, known, local, config
+
+    folders = []
+    with get_context("spawn").Pool(jobs) as pool:
+        for folder, summary in pool.imap_unordered(_build, work()):
+            folders.append(folder)
+            if progress:
+                progress(f"{len(folders)}/{len(shots)}: {json.dumps(summary)}")
+    return sorted(folders)
+
+
+def learn_kits(video, scans, setup, path, frames=300, progress=None) -> None:
+    """Train the kit network on frames spread over the scanned match."""
+    poses, dets = read_scan(scans)
+    clear = dets.cls.ne("ball") & dets.confidence.ge(0.5)
+    dets = dets.loc[clear & dets.frame.isin(poses.source)]
+    chosen = np.unique(dets.frame)
+    chosen = chosen[np.linspace(0, len(chosen) - 1, min(frames, len(chosen))).astype(int)]
+    crops, roles = [], []
+    with VideoReader(video) as reader:
+        for frame in chosen:
+            image = reader.read(int(frame))
+            boxes = dets.loc[dets.frame.eq(frame), ["x1", "y1", "x2", "y2"]].to_numpy(float)
+            role = sure_roles(image, boxes, setup.kits)
+            crops.append(crops_of(image, boxes[role >= 0]))
+            roles.append(role[role >= 0])
+    crops, roles = np.concatenate(crops), np.concatenate(roles)
+    if progress:
+        counts = dict(zip(ROLES, np.bincount(roles, minlength=len(ROLES)).tolist()))
+        progress(f"Learning from {counts}")
+    train(crops, roles, path)
 
 
 def split_shots(shots, fps, every, max_s):
@@ -376,6 +415,7 @@ class MatchSetup:
     scan: ScanConfig
     kits: dict
     names: tuple[str, str]
+    kit_weights: Path | None = None
     half_time_s: float | None = None
     home_attacks: str | None = None
     stock_ball: bool = False
@@ -409,6 +449,7 @@ class MatchSetup:
                 scan,
                 data["kits"],
                 tuple(data.get("names", ("Home", "Away"))),
+                file("kit_weights"),
                 data.get("half_time_s"),
                 data.get("home_attacks"),
                 bool(data.get("stock_ball", False)),

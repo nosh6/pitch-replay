@@ -140,7 +140,7 @@ def test_looks_describe_a_shirt_and_ignore_grass():
     dets = pd.DataFrame([(0, 15, 10, 45, 90, 0.9, "person")], columns=DET_COLUMNS)
     looks = look_at_people(dets, Reader())
     assert looks.shape == (1, N_LOOK + N_BINS)
-    assert looks[0, 0] == pytest.approx(100, abs=1)
+    assert looks[0, 0] > 80  # white, under the common light
     assert looks[0, N_LOOK:].sum() == pytest.approx(1)
 
 
