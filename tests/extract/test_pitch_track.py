@@ -1,3 +1,7 @@
+import sys
+from types import SimpleNamespace
+
+import cv2
 import numpy as np
 import pandas as pd
 import pytest
@@ -13,6 +17,7 @@ from pitch_replay.extract.pitch_track import (
     person_kits,
     track_on_pitch,
 )
+from pitch_replay.extract.shirt_numbers import NumberReader
 from pitch_replay.tracking import Segment
 
 WHITE = (90.0, 0.0, 0.0)
@@ -21,12 +26,12 @@ NAVY = (25.0, 2.0, -12.0)
 FLAT = np.array([[0.1, 0, 0], [0, 0.1, 0], [0, 0, 1.0]])
 
 
-def look(shirt, bent=False):
+def look(shirt, bent=False, number=-1):
     """White or navy shirt over navy shorts; bending hides the shirt band."""
     shorts = NAVY
     bands = [shorts if bent else shirt, shorts, shorts]
     pixels = np.array([shirt] * 60 + [shorts] * 40)
-    return np.concatenate([np.ravel(bands), _histogram(pixels)])
+    return np.concatenate([np.ravel(bands), _histogram(pixels), [number, number > 0]])
 
 
 def scene(people, fps, seconds, missing=()):
@@ -134,14 +139,60 @@ def test_looks_describe_a_shirt_and_ignore_grass():
     image[10:90, 20:40] = 255
 
     class Reader:
+        info = SimpleNamespace(fps=6)
+
         def read(self, frame):
             return image
 
     dets = pd.DataFrame([(0, 15, 10, 45, 90, 0.9, "person")], columns=DET_COLUMNS)
     looks = look_at_people(dets, Reader())
-    assert looks.shape == (1, N_LOOK + N_BINS)
+    assert looks.shape == (1, N_LOOK + N_BINS + 2)
     assert looks[0, 0] == pytest.approx(100, abs=1)
-    assert looks[0, N_LOOK:].sum() == pytest.approx(1)
+    assert looks[0, N_LOOK:-2].sum() == pytest.approx(1)
+
+
+def two_team_mates(numbers_at, seconds=8):
+    """Two white players meet, hide each other for a second, and part again."""
+    people = [(WHITE, (0, 10), (1.5, 0)), (WHITE, (12, 10), (-1.5, 0))]
+    dets, looks, truth = scene(people, 6, seconds, missing=[(1, 3.5, 4.5)])
+    seconds = dets.frame.to_numpy() / 6
+    for i, who in enumerate(truth):
+        if numbers_at(seconds[i]):
+            looks[i, -2:] = (4, 7)[who], 0.95
+    return dets, looks, truth
+
+
+def test_shirt_numbers_undo_a_swap_between_team_mates():
+    dets, looks, truth = two_team_mates(lambda t: t < 2 or t > 6)
+    found = owners(dets, follow(dets, looks, 6), truth)
+    away = found[(found.frame < 12) | (found.frame > 36)]
+    assert away.groupby("track_id").who.nunique().eq(1).all()
+    assert away.groupby("who").track_id.nunique().eq(1).all()
+    assert (away["shirt"] == np.where(away.who == 0, 4, 7)).all()
+
+
+def test_one_misread_number_changes_nothing():
+    dets, looks, truth = scene([(WHITE, (0, 10), (1, 0))], 6, 5)
+    looks[::3, -2:] = 4, 0.95
+    looks[10, -2:] = 17, 0.8
+    found = follow(dets, looks, 6)
+    assert found.track_id.nunique() == 1
+    assert found["shirt"].eq(4).all()
+
+
+def test_number_reader_is_optional(monkeypatch):
+    monkeypatch.setitem(sys.modules, "rapidocr_onnxruntime", None)
+    image = np.zeros((200, 100, 3), np.uint8)
+    numbers, scores = NumberReader().read(image, np.array([[10, 10, 70, 190.0]]), [0.9])
+    assert numbers.tolist() == [-1] and scores.tolist() == [0]
+
+
+def test_number_reader_reads_a_back():
+    pytest.importorskip("rapidocr_onnxruntime")
+    image = np.full((200, 100, 3), 255, np.uint8)
+    cv2.putText(image, "12", (28, 82), cv2.FONT_HERSHEY_SIMPLEX, 1.1, (40, 20, 20), 4)
+    numbers, scores = NumberReader().read(image, np.array([[10, 10, 90, 190.0]]), [0.9])
+    assert numbers.tolist() == [12] and scores[0] > 0.6
 
 
 def test_nobody_gives_an_empty_table():
@@ -151,6 +202,6 @@ def test_nobody_gives_an_empty_table():
         24,
         [Segment(0, 9, True)],
         [FrameMapping(FLAT, 0.1, True, 0)] * 10,
-        np.empty((0, N_LOOK + N_BINS)),
+        np.empty((0, N_LOOK + N_BINS + 2)),
     )
     assert found.empty and "foot_x" in found

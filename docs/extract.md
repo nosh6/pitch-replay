@@ -112,9 +112,19 @@ have reached, and never one that clearly wears another kit. Kits are learned
 from upright, clearly visible people, then recognised from the whole body, so
 that bent or kneeling players keep their team. Low-confidence boxes only extend
 a track while they stay still or bridge half a second; fragments up to four
-seconds apart are joined when place and kit agree. Two team-mates who disappear
-together, as in a scrum, can still swap numbers. It works at about 6 images a
+seconds apart are joined when place and kit agree. It works at about 6 images a
 second as well as at full rate.
+
+With the optional `numbers` extra (`uv pip install -e ".[numbers]"`), numbers on
+players' backs are read six times a second by RapidOCR (Apache-2.0, weights in
+the package). A track that shows two numbers is cut, and pieces with the same
+kit and number are joined again if the player could have run from one to the
+other. Players less than 90 pixels tall are not read, and most backs are never
+turned to the camera, so many tracks keep no number. Without the extra, nothing
+is read; team-mates who disappear together, as in a scrum, then swap more often.
+Reading takes about 0.1 s per image on four cores. Colours are compared
+after correcting for the shade of a stand (`light.py`); a player who crosses the
+edge of the shade can still be taken for someone else.
 
 ByteTrack now only tells the calibration which pixels are people. It
 comes from MIT `supervision>=0.19,<0.31`: 0.19 introduced the parameter

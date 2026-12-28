@@ -42,6 +42,21 @@ def folder(tmp_path):
     return out
 
 
+def test_shirt_numbers_reach_the_page_for_players_only(folder):
+    assert player_data(load_clip(folder), 1280, 720, "", "en")["shirts"] == {}
+    clip = load_clip(folder)
+    roles = clip.frames.drop_duplicates("track_id").set_index("track_id").role
+    player = int(roles.index[roles.eq("home")][0])
+    official = int(roles.index[roles.eq("referee")][0])
+    boxes = pd.DataFrame(
+        [[0, player, 1, 1, 2, 2, 9], [0, official, 3, 1, 4, 2, 4]],
+        columns=["frame", "track_id", "x1", "y1", "x2", "y2", "shirt"],
+    )
+    boxes.to_parquet(folder / "boxes.parquet", index=False)
+    data = player_data(load_clip(folder), 1280, 720, "", "en")
+    assert data["shirts"] == {player: 9}
+
+
 def _footage(path, frames=30, fps=25):
     subprocess.run(
         [imageio_ffmpeg.get_ffmpeg_exe(), "-loglevel", "error", "-f", "lavfi"]

@@ -100,13 +100,13 @@ const TEXT = {
     seen: "Seen in this frame", show: "Drawn on the footage", play: "Play", pause: "Pause",
     back: "Previous frame", next: "Next frame", speed: "Playback speed", full: "Full screen", exit: "Exit full screen",
     referee: "Officials", unknown: "Team unknown", ball: "Ball", none: "not found",
-    boxes: "Players and officials", ids: "Track numbers", lines: "Pitch lines", trails: "Paths", speeds: "Speeds from 2 km/h", length: "Path length", all: "whole clip",
+    boxes: "Players and officials", ids: "Numbers (No. = read on the shirt)", lines: "Pitch lines", trails: "Paths", speeds: "Speeds from 2 km/h", length: "Path length", all: "whole clip",
     rejected: "Discarded detections", person: "person?", ballQ: "ball?",
     frame: (f, n) => `frame ${f} of ${n}`, timeline: "People detected over the clip",
     map: "Pitch from above", pick: "Click a player to follow a track, then a second one to measure the distance between them.",
     second: "Click another player to measure the distance.", gap: "Distance", lost: "One of the two is not in this frame",
     estimated: "At least one position is estimated", speed1: v => `Speed ${v} km/h`, noSpeed: "Speed not measurable here", top: v => `Top speed ${v} km/h`,
-    trackTitle: id => `Track ${id}`, followed: (a, b) => `Tracked from ${a} s to ${b} s`,
+    trackTitle: id => `Track ${id}`, shirt: n => `No. ${n}`, shirtTitle: (n, id) => `No. ${n} (track ${id})`, followed: (a, b) => `Tracked from ${a} s to ${b} s`,
     conf: c => `Detected here, confidence ${c}%`, carried: "Not detected here: estimated position",
     away: "Not in this frame", clear: "Stop following", start: "Go to its start",
     load: p => `Loading video, ${p}`, broken: "The video could not be loaded.",
@@ -116,13 +116,13 @@ const TEXT = {
     seen: "Vu sur cette image", show: "Dessiné sur la vidéo", play: "Lecture", pause: "Pause",
     back: "Image précédente", next: "Image suivante", speed: "Vitesse de lecture", full: "Plein écran", exit: "Quitter le plein écran",
     referee: "Arbitres", unknown: "Équipe inconnue", ball: "Ballon", none: "non trouvé",
-    boxes: "Joueurs et arbitres", ids: "Numéros de piste", lines: "Lignes du terrain", trails: "Trajectoires", speeds: "Vitesses, dès 2 km/h", length: "Durée des trajectoires", all: "tout l’extrait",
+    boxes: "Joueurs et arbitres", ids: "Numéros (n° = lu sur le maillot)", lines: "Lignes du terrain", trails: "Trajectoires", speeds: "Vitesses, dès 2 km/h", length: "Durée des trajectoires", all: "tout l’extrait",
     rejected: "Détections écartées", person: "personne ?", ballQ: "ballon ?",
     frame: (f, n) => `image ${f} sur ${n}`, timeline: "Personnes détectées au fil de l’extrait",
     map: "Terrain vu de dessus", pick: "Cliquez sur un joueur pour suivre sa piste, puis sur un second pour mesurer la distance entre eux.",
     second: "Cliquez sur un autre joueur pour mesurer la distance.", gap: "Distance", lost: "L’un des deux est absent de cette image",
     estimated: "Au moins une position est estimée", speed1: v => `Vitesse ${v} km/h`, noSpeed: "Vitesse non mesurable ici", top: v => `Vitesse maximale ${v} km/h`,
-    trackTitle: id => `Piste ${id}`, followed: (a, b) => `Suivie de ${a} s à ${b} s`,
+    trackTitle: id => `Piste ${id}`, shirt: n => `n° ${n}`, shirtTitle: (n, id) => `Numéro ${n} (piste ${id})`, followed: (a, b) => `Suivie de ${a} s à ${b} s`,
     conf: c => `Détecté ici, confiance ${c} %`, carried: "Non détecté ici : position estimée",
     away: "Absent de cette image", clear: "Ne plus suivre", start: "Aller à son début",
     load: p => `Chargement de la vidéo, ${p}`, broken: "La vidéo n’a pas pu être chargée.",
@@ -135,6 +135,8 @@ const $ = id => document.getElementById(id);
 const video = $("video"), overlay = $("overlay"), map = $("map"), strip = $("strip"), bar = $("track");
 const N = C.frames.length, last = N - 1;
 const ROLES = ["home", "away", "referee", "unknown"];
+const shirtOf = id => C.shirts?.[id];
+const tagOf = id => shirtOf(id) ? T.shirt(shirtOf(id)) : id;
 const roleOf = id => C.roles[id] || "unknown";
 const nameOf = role => C.names[role] || T[role];
 const colourOf = id => C.colours[roleOf(id)];
@@ -318,7 +320,7 @@ function drawOverlay() {
       if (!p) continue;
       g.globalAlpha = faded(id); g.strokeStyle = colourOf(id); g.lineWidth = 2; g.setLineDash([4, 3]);
       g.beginPath(); g.ellipse(p[0], p[1], 26 * v.s, 9 * v.s, 0, 0, 7); g.stroke(); g.setLineDash([]);
-      if (on.ids) tag(g, id, p[0], p[1] - 12 * v.s, colourOf(id), size - 1);
+      if (on.ids) tag(g, tagOf(id), p[0], p[1] - 12 * v.s, colourOf(id), size - 1);
     }
     for (const [id, x1, y1, x2, y2] of F.b) {
       const [a, b] = px([x1, y1]), [c, d] = px([x2, y2]);
@@ -327,7 +329,7 @@ function drawOverlay() {
       g.strokeStyle = "#071a13"; g.lineWidth = chosen(id) ? 6 : 4; g.stroke();
       g.strokeStyle = colourOf(id); g.lineWidth = chosen(id) ? 4 : 2; g.stroke();
       if (id === 0) tag(g, T.ball, (a + c) / 2, b - 2, C.colours.ball, size);
-      else if (on.ids) tag(g, id, (a + c) / 2, b - 2, colourOf(id), size);
+      else if (on.ids) tag(g, tagOf(id), (a + c) / 2, b - 2, colourOf(id), size);
     }
   }
   if (on.speeds) for (const [id, x1, , x2, y2] of F.b) {
@@ -433,7 +435,7 @@ function drawPanel() {
 }
 function card(id, i) {
   const [a, b] = span[id], box = el("div", "");
-  box.append(el("h2", T.trackTitle(id)), el("p", nameOf(roleOf(id))), el("p", "", { id: `pace${i}` }));
+  box.append(el("h2", shirtOf(id) ? T.shirtTitle(shirtOf(id), id) : T.trackTitle(id)), el("p", nameOf(roleOf(id))), el("p", "", { id: `pace${i}` }));
   if (top[id] !== undefined) box.append(el("p", T.top(num(top[id], 1)), { className: "soft" }));
   box.append(
     el("p", T.followed(num(a / C.fps, 1), num(b / C.fps, 1)), { className: "soft" }),

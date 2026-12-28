@@ -2,6 +2,7 @@
 
 from collections.abc import Callable
 from dataclasses import dataclass, asdict, is_dataclass, replace
+from importlib.util import find_spec
 from hashlib import sha256
 import json
 from pathlib import Path
@@ -332,6 +333,8 @@ def run_extract(
             people,
             Path(__file__).with_name("pitch_track.py").read_text(),
             Path(__file__).with_name("light.py").read_text(),
+            Path(__file__).with_name("shirt_numbers.py").read_text(),
+            find_spec("rapidocr_onnxruntime") is not None,
         )
         look_path = cache / f"looks-{look_key}.npy"
 
@@ -494,7 +497,9 @@ def run_extract(
                 right_on=["frame", "original_track_id"],
                 suffixes=("_old", ""),
             )
-            boxes = boxes.reindex(columns=["frame", "track_id", "x1", "y1", "x2", "y2"])
+            boxes = boxes.reindex(
+                columns=["frame", "track_id", "x1", "y1", "x2", "y2", "shirt"]
+            )
             ball_boxes = []
             for r in ball.itertuples():
                 candidates = dets.loc[dets.frame.eq(r.frame) & dets.cls.eq("ball")]
@@ -512,7 +517,7 @@ def run_extract(
                 if distances.min() > 1e-4:
                     continue
                 b = candidates.iloc[int(np.argmin(distances))]
-                ball_boxes.append((r.frame, 0, b.x1, b.y1, b.x2, b.y2))
+                ball_boxes.append((r.frame, 0, b.x1, b.y1, b.x2, b.y2, -1))
             if ball_boxes:
                 boxes = pd.concat(
                     [boxes, pd.DataFrame(ball_boxes, columns=boxes.columns)],
@@ -520,6 +525,8 @@ def run_extract(
                 )
             boxes["frame"] = boxes.frame.astype("int32")
             boxes["track_id"] = boxes.track_id.astype("int32")
+            # Number on the shirt, for tracks where it was read with certainty.
+            boxes["shirt"] = boxes["shirt"].fillna(-1).astype("int32")
             boxes.sort_values(["frame", "track_id"]).to_parquet(
                 staging / "boxes.parquet", index=False
             )

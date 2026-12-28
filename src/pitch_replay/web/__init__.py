@@ -117,6 +117,14 @@ def player_data(clip: Clip, width: int, height: int, title: str, lang: str) -> d
     errors = mapping.error_m[np.isfinite(mapping.error_m.astype(float))]
     lines = markings(clip.meta.pitch)
     roles = clip.frames.drop_duplicates("track_id").set_index("track_id").role
+    shirts = {}
+    if "shirt" in boxes:
+        known = boxes[boxes["shirt"] > 0].drop_duplicates("track_id")
+        shirts = {
+            int(i): int(n)
+            for i, n in zip(known.track_id, known["shirt"])
+            if roles.get(i) in ("home", "away")
+        }
     return {
         "title": title,
         "lang": lang,
@@ -127,6 +135,7 @@ def player_data(clip: Clip, width: int, height: int, title: str, lang: str) -> d
         "names": {"home": clip.meta.home.name, "away": clip.meta.away.name},
         "colours": overlay_colours(clip),
         "roles": {int(k): v for k, v in roles.items()},
+        "shirts": shirts,
         "lines": {
             "solid": [np.round(p, 2).tolist() for p in lines.solid],
             "dashed": [np.round(p, 2).tolist() for p in lines.dashed],

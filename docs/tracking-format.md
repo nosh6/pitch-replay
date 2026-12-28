@@ -91,7 +91,8 @@ Extracted metadata may also contain `source_video` (a local path string or
 null) and `video_start_s` (default 0.0), the source offset of tracking frame
 zero. Old folders without them retain those defaults. Optional `boxes.parquet`
 has image-space `frame, track_id, x1, y1, x2, y2`; frames are window-relative,
-IDs are final identities, and ball uses ID 0. It is used only for
+IDs are final identities, and ball uses ID 0. An extra `shirt` column holds the
+number read on the player's back, or -1 when none was read with certainty. It is used only for
 source annotation, contains measured boxes only, and is not needed by the
 viewer or statistics.
 

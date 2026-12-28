@@ -6,7 +6,7 @@ turns and zooms. Every other shot (close-ups, replays, graphics) is recognised a
 foreign and left out.
 
 ```bash
-uv pip install -e ".[dev,extract,match]"
+uv pip install -e ".[dev,extract,match,numbers]"
 pitch-replay match scan MATCH.mp4 --setup match.json -o build/scan
 pitch-replay match clips MATCH.mp4 --setup match.json --scan build/scan -o build/clips
 pitch-replay match stats build/clips/* --setup match.json -o build/stats.json

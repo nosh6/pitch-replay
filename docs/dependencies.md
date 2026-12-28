@@ -79,6 +79,13 @@ Raw downloads and atomically published converted clips share the cache root
 `~/.cache/pitch-replay`, overridden by `PITCH_REPLAY_CACHE`; converted keys
 include the package version.
 
+## Optional shirt-number reading
+
+The `numbers` extra adds rapidocr-onnxruntime 1.4.4 (Apache-2.0, including the
+PaddleOCR recognition weights in its wheel), onnxruntime 1.32.0 (MIT), pyclipper
+1.4.0 (MIT) and Shapely 2.2.0 (BSD-3-Clause; its wheel bundles the LGPL-2.1 GEOS
+library). It accepts any OpenCV, so the extra repeats this project's bound below 5.
+
 ## Optional extraction environment
 
 Verified on 2026-11-11 against current installed package licence files (not
