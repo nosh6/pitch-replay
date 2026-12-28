@@ -3,7 +3,8 @@ import pandas as pd
 import pytest
 
 from pitch_replay.match_stats import (
-    entries_22, load_phases, locate_phases, match_summary, scrum_results, territory,
+    entries_22, load_phases, load_visits, locate_phases, mark_possession, match_summary,
+    scrum_results, territory,
 )
 from pitch_replay.web import write_report
 from pitch_replay.tracking import FRAME_COLUMNS, Clip, MatchMeta, Segment, TeamMeta, save_clip
@@ -102,3 +103,19 @@ def test_scrums_count_penalties_and_leave_resets_out(tmp_path):
     file.write_text("start_s,end_s,type,team,outcome\n0,5,scrum,home,maybe\n")
     with pytest.raises(ValueError, match="maybe"):
         load_phases(file)
+
+
+def test_the_ball_is_confirmed_by_points_set_pieces_or_a_witness(tmp_path):
+    entries = pd.DataFrame(
+        {"team": "home", "start_s": [0, 100, 200, 300, 400], "end_s": [50, 150, 250, 350, 450],
+         "points": [7, 0, 0, 0, 0]}
+    )
+    phases = pd.DataFrame({"start_s": [97, 210], "team": ["home", "away"]})
+    file = tmp_path / "visits.csv"
+    file.write_text("t,possession,note\n120,away,\n310,away,kick\n410,,unclear\n")
+    found = mark_possession(entries, phases, load_visits(file))
+    assert found.ball.tolist() == [True, True, None, False, None]
+    assert found.note.tolist() == [None, None, None, "kick", "unclear"]
+    file.write_text("t,possession,note\n120,both,\n")
+    with pytest.raises(ValueError, match="both"):
+        load_visits(file)

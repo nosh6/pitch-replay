@@ -424,6 +424,7 @@ class MatchSetup:
     from_s: float = 0.0  # what comes before is unusable
     events: Path | None = None
     phases: Path | None = None
+    visits: Path | None = None
 
     @classmethod
     def load(cls, path: Path):
@@ -459,6 +460,7 @@ class MatchSetup:
                 float(data.get("from_s", 0.0)),
                 file("events"),
                 file("phases"),
+                file("visits"),
             )
         except KeyError as exc:
             raise ValueError(f"{path} lacks {exc.args[0]}") from exc

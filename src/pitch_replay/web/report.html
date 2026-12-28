@@ -31,6 +31,7 @@ table { width: 100%; margin-top: 16px; border-collapse: collapse; font-variant-n
 th, td { padding: 9px 8px 9px 0; text-align: start; border-top: 1px solid var(--line); }
 th { color: var(--soft); font-weight: 500; font-size: 14px; border-top: 0; }
 td.n, th.n { text-align: end; }
+td small { display: block; color: var(--soft); line-height: 1.4; }
 td i { display: inline-block; width: 10px; height: 10px; margin-inline-end: 8px; border-radius: 50%; }
 ul { margin: 12px 0 0; padding-inline-start: 20px; max-width: 72ch; color: var(--soft); }
 li { margin-top: 6px; }
@@ -85,7 +86,8 @@ const T = {
     left: n => `${n}'s half`, half: "Half-time", first: "First half", second: "Second half",
     filmed: "minutes analysed", moving: "minutes of moving play", entry: n => `entries into the 22 by ${n}`, per: n => `points per entry, ${n}`,
     territory: "Territory", territoryNote: "Share of moving play spent in the opposition half.",
-    entries: "Entries into the 22", entriesNote: "A visit counts for the team attacking that goal line. Points are those scored during the visit or straight after.",
+    entries: "Entries into the 22", entriesNote: "A visit counts for the team attacking that goal line. Points are those scored during the visit or straight after. The ball is confirmed when that team scored, threw in or put in during the visit, or when someone saw it on the video; a question mark means that nothing tells.",
+    ball: "Ball", balls: { true: "Yes", false: "No", null: "?" }, withBall: n => `ball confirmed in ${n}`,
     from: "Time", stay: "Seconds seen", points: "Points",
     phases: "Set pieces", phasesNote: n => `Both halves are turned so that ${n} attacks to the right. Moments were dated by hand; places come from the footage.`,
     types: { scrum: "Scrum", lineout: "Lineout", maul: "Maul" }, unknown: "Team not identified",
@@ -111,7 +113,8 @@ const T = {
     left: n => `Camp ${of(n)}`, half: "Mi-temps", first: "1re mi-temps", second: "2e mi-temps",
     filmed: "minutes analysées", moving: "minutes de jeu en mouvement", entry: n => `entrées dans les 22 pour ${n}`, per: n => `points par entrée, ${n}`,
     territory: "Occupation", territoryNote: "Part du jeu en mouvement passée dans le camp adverse.",
-    entries: "Entrées dans les 22 mètres", entriesNote: "Une entrée compte pour l'équipe qui attaque cette ligne. Les points sont ceux marqués pendant l'entrée ou juste après.",
+    entries: "Entrées dans les 22 mètres", entriesNote: "Une entrée compte pour l'équipe qui attaque cette ligne. Les points sont ceux marqués pendant l'entrée ou juste après. Le ballon est confirmé quand cette équipe a marqué, lancé en touche ou introduit en mêlée pendant l'entrée, ou quand quelqu'un l'a vu sur la vidéo. Un point d'interrogation signale que rien ne permet de le dire.",
+    ball: "Ballon", balls: { true: "Oui", false: "Non", null: "?" }, withBall: n => `ballon confirmé sur ${n}`,
     from: "Moment", stay: "Secondes vues", points: "Points",
     phases: "Mêlées, touches et mauls", phasesNote: n => `Les deux mi-temps sont tournées pour que ${n} attaque vers la droite. Les moments ont été datés à la main, les positions viennent des images.`,
     types: { scrum: "Mêlée", lineout: "Touche", maul: "Maul" }, unknown: "Équipe non identifiée",
@@ -193,9 +196,11 @@ $("territory-title").textContent = T.territory; $("territory-note").textContent 
 $("entries-title").textContent = T.entries; $("entries-note").textContent = T.entriesNote;
 ["home", "away"].forEach(team => {
   const box = el("div"), table = el("table"), head = el("tr");
-  head.append(el("th", T.from), el("th", T.stay, "n"), el("th", T.points, "n")); table.append(head);
-  S.entries.filter(e => e.team === team).forEach(e => { const r = el("tr"); r.append(el("td", clock(e.start_s)), el("td", num(e.seen_s), "n"), el("td", e.points ? num(e.points) : "–", "n")); table.append(r); });
-  const h = el("p"); h.style.color = "var(--ink)"; key(h, [[team, `${name[team]} · ${entries[team].count}, ${num(entries[team].points)} pts`]]); h.className = "key"; box.append(h, table); $("entries").append(box);
+  head.append(el("th", T.from), el("th", T.stay, "n"), el("th", T.ball, "n"), el("th", T.points, "n")); table.append(head);
+  S.entries.filter(e => e.team === team).forEach(e => { const r = el("tr"); r.append(el("td", clock(e.start_s)), el("td", num(e.seen_s), "n"), el("td", T.balls[e.ball ?? null], "n"), el("td", e.points ? num(e.points) : "–", "n"));
+    if (e.note) r.firstChild.append(el("small", e.note));
+    table.append(r); });
+  const h = el("p"); h.style.color = "var(--ink)"; key(h, [[team, `${name[team]} · ${entries[team].count}, ${num(entries[team].points)} pts, ${T.withBall(entries[team].with_ball)}`]]); h.className = "key"; box.append(h, table); $("entries").append(box);
 });
 
 const placed = (S.phases || []).filter(p => p.x != null && p.home_sign);

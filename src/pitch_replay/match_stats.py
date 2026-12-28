@@ -26,6 +26,7 @@ ENTRY_MIN_S = 2.0
 LINEOUT_REACH_M = 18.0  # 15 m, and the error on the middle of the group
 SCRUM_OUTCOMES = ("won", "lost", "penalty_won", "penalty_lost", "reset")
 FASTEST_MPS = 10.0  # beyond, the track jumped from one player to another
+PHASE_LEAD_S = 5.0  # a set piece may start just before play is seen
 ENTRY_GAP_S = 6.0  # play seen elsewhere for this long ends a visit
 UNSEEN_GAP_S = 45.0
 SCORE_WINDOW_S = 15.0  # a try or kick this soon after a visit belongs to it
@@ -120,6 +121,47 @@ def entries_22(line: pd.DataFrame, length: float, events=None) -> pd.DataFrame:
                 begun[-1][4] += POINTS.get(kind, 0)
     result = pd.DataFrame(rows, columns=["team", "start_s", "end_s", "seen_s", "points"])
     return result.sort_values("start_s").reset_index(drop=True)
+
+
+def load_visits(path: Path) -> pd.DataFrame:
+    """Visits watched by a person: t (any moment in it), possession, note.
+
+    `possession` is home, away or empty when it cannot be told.
+    """
+    visits = pd.read_csv(path)
+    missing = {"t", "possession", "note"} - set(visits.columns)
+    if missing:
+        raise ValueError(f"visits file lacks columns: {', '.join(sorted(missing))}")
+    unknown = set(visits.possession.dropna()) - set(TEAMS)
+    if unknown:
+        raise ValueError(f"unknown team: {', '.join(sorted(map(str, unknown)))}")
+    return visits
+
+
+def mark_possession(entries: pd.DataFrame, phases=None, visits=None) -> pd.DataFrame:
+    """Say whether the attacking team is known to have had the ball.
+
+    True when it scored, threw in or put in during the visit, or when someone
+    who watched it says so. False when they saw the other team with the ball
+    and nothing contradicts them. None when nothing tells.
+    """
+    result = entries.copy()
+    result["ball"], result["note"] = None, None
+    for i, entry in entries.iterrows():
+        ball, note = True if entry.points else None, None
+        if phases is not None:
+            during = phases.start_s.between(entry.start_s - PHASE_LEAD_S, entry.end_s)
+            if (during & phases.team.eq(entry.team)).any():
+                ball = True
+        if visits is not None:
+            for seen in visits.loc[visits.t.between(entry.start_s, entry.end_s)].itertuples():
+                note = seen.note if isinstance(seen.note, str) else None
+                if seen.possession == entry.team:
+                    ball = True
+                elif seen.possession in TEAMS and ball is None:
+                    ball = False
+        result.at[i, "ball"], result.at[i, "note"] = ball, note
+    return result
 
 
 def _credited_times(events):
@@ -279,14 +321,16 @@ def outline(line: pd.DataFrame, step_s: float = 5.0) -> list[dict]:
     ]
 
 
-def match_summary(folders, events=None, phases=None, half_time_s=None) -> dict:
+def match_summary(
+    folders, events=None, phases=None, half_time_s=None, visits=None
+) -> dict:
     """Everything above for the clips in `folders`, as plain JSON values."""
     clips = [load_clip(Path(folder)) for folder in folders]
     if not clips:
         raise ValueError("No clip to summarise")
     length = clips[0].meta.pitch_length
     line = pd.concat([timeline(clip) for clip in clips]).sort_values("t")
-    entries = entries_22(line, length, events)
+    entries = mark_possession(entries_22(line, length, events), phases, visits)
     halves = {"match": line}
     if half_time_s is not None:
         halves["first_half"] = line.loc[line.t < half_time_s]
@@ -309,6 +353,7 @@ def match_summary(folders, events=None, phases=None, half_time_s=None) -> dict:
             team: {
                 "count": int(entries.team.eq(team).sum()),
                 "points": int(entries.points[entries.team.eq(team)].sum()),
+                "with_ball": int(entries.ball[entries.team.eq(team)].eq(True).sum()),
             }
             for team in TEAMS
         },

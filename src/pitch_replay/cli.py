@@ -164,13 +164,14 @@ def _match_command(args):
     elif args.step == "kits":
         learn_kits(args.video, args.scan, setup, args.o, progress=progress)
     else:
-        from .match_stats import load_phases, match_summary
+        from .match_stats import load_phases, load_visits, match_summary
 
         result = match_summary(
             args.folders,
             None if setup.events is None else load_events(setup.events),
             None if setup.phases is None else load_phases(setup.phases),
             setup.half_time_s,
+            None if setup.visits is None else load_visits(setup.visits),
         )
         args.o.write_text(json.dumps(result, indent=2, ensure_ascii=False) + "\n")
 
