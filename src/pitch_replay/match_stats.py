@@ -10,7 +10,7 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
-from .events import POINTS
+from .events import KICK_WAIT_S, POINTS
 from .sports import RUGBY_22
 from .stats import smoothed_speed
 from .tracking import Clip, load_clip
@@ -23,8 +23,9 @@ STILL_MPS = 0.4  # position noise alone reaches 0.2 m/s on a motionless player
 HIGH_SPEED_MPS = 5.5
 SPRINT_MPS = 7.0
 ENTRY_MIN_S = 2.0
-ENTRY_GAP_S = 12.0  # back within this time, it is the same visit
-SCORE_WINDOW_S = 20.0  # a try or kick this soon after a visit belongs to it
+ENTRY_GAP_S = 6.0  # play seen elsewhere for this long ends a visit
+UNSEEN_GAP_S = 45.0
+SCORE_WINDOW_S = 15.0  # a try or kick this soon after a visit belongs to it
 
 
 def play_position(clip: Clip) -> pd.DataFrame:
@@ -85,35 +86,55 @@ def entries_22(line: pd.DataFrame, length: float, events=None) -> pd.DataFrame:
     """Visits of play to each 22, with the points scored during them.
 
     A visit counts for the team attacking that goal line, whoever has the ball.
+    It lasts until play is seen elsewhere for a few seconds: a close-up in the
+    middle does not end it, nor does the wait between a try and its conversion.
     """
-    rows = []
+    events = pd.DataFrame(columns=["t", "team", "type"]) if events is None else events
     known = line.loc[line.home_sign.ne(0)].sort_values("t")
+    rows = []
     for team, side in zip(TEAMS, (1, -1)):
         depth = length / 2 - known.x * known.home_sign * side
-        inside = known.loc[depth < RUGBY_22]
+        elsewhere = known.duration.where(depth >= RUGBY_22, 0).cumsum()
+        inside = known.assign(elsewhere=elsewhere).loc[depth < RUGBY_22]
         if inside.empty:
             continue
-        visit = (inside.t.diff() > ENTRY_GAP_S).cumsum()
+        own = events.loc[events.team.eq(team)]
+        waits = _kick_waits(own)
+        credited = _credited_times(own)
+        waiting = np.any([inside.t.between(*wait) for wait in waits], axis=0)
+        left = inside.elsewhere.diff() > ENTRY_GAP_S
+        lost = inside.t.diff() > UNSEEN_GAP_S
+        visit = ((left | lost) & ~waiting).cumsum()
         for _, part in inside.groupby(visit):
             if part.duration.sum() < ENTRY_MIN_S or not part.active.any():
                 continue
-            rows.append((team, part.t.iloc[0], part.t.iloc[-1], part.duration.sum()))
-    result = pd.DataFrame(rows, columns=["team", "start_s", "end_s", "seen_s"])
-    result = result.sort_values("start_s").reset_index(drop=True)
-    result["points"] = 0
-    if events is None:
-        return result
-    for event in events.itertuples():
-        points = POINTS.get(event.type, 0)
-        same = result.index[
-            result.team.eq(event.team) & (result.start_s <= event.t + SCORE_WINDOW_S)
-        ]
-        # Conversions follow their try by a minute or more.
-        if points and len(same):
-            late = event.t - result.end_s[same[-1]]
-            if late <= (150 if event.type == "conversion" else SCORE_WINDOW_S):
-                result.loc[same[-1], "points"] += points
-    return result
+            start, end = part.t.iloc[0], part.t.iloc[-1]
+            scored = own.loc[credited.between(start - 3, end + SCORE_WINDOW_S)]
+            points = int(sum(POINTS.get(kind, 0) for kind in scored.type))
+            rows.append((team, start, end, part.duration.sum(), points))
+    result = pd.DataFrame(rows, columns=["team", "start_s", "end_s", "seen_s", "points"])
+    return result.sort_values("start_s").reset_index(drop=True)
+
+
+def _credited_times(events):
+    """When each event counts: a conversion counts at the time of its try."""
+    times = events.t.astype(float).copy()
+    tries = events.t[events.type.eq("try")]
+    for index, t in events.t[events.type.eq("conversion")].items():
+        before = tries[(tries < t) & (tries >= t - KICK_WAIT_S)]
+        if len(before):
+            times[index] = before.max()
+    return times
+
+
+def _kick_waits(events):
+    """Spans from each try to its conversion, or to the last moment for one."""
+    waits = [(np.inf, np.inf)]
+    kicks = events.t[events.type.eq("conversion")]
+    for t in events.t[events.type.eq("try")]:
+        after = kicks[(kicks > t) & (kicks <= t + KICK_WAIT_S)]
+        waits.append((t, (after.iloc[0] if len(after) else t + 60) + 10))
+    return waits
 
 
 def running(clips) -> dict:

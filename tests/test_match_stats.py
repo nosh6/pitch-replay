@@ -30,6 +30,14 @@ def test_visits_merge_short_absences_and_take_the_points():
     assert found.points.tolist() == [7, 0]
 
 
+def test_a_close_up_or_a_conversion_does_not_start_a_new_visit():
+    times = np.r_[np.arange(0.0, 10), np.arange(30.0, 40), np.arange(70.0, 80), np.arange(200.0, 210)]
+    events = pd.DataFrame({"t": [38.0, 85.0], "team": "home", "type": ["try", "conversion"]})
+    found = entries_22(line(times, 40.0), 100.0, events)
+    assert found.start_s.tolist() == [0.0, 200.0]
+    assert found.points.tolist() == [7, 0]
+
+
 def test_territory_follows_the_direction_of_attack():
     table = pd.concat([line([0, 1, 2], 10.0), line([3], 10.0, sign=-1)])
     result = territory(table, 100.0)
