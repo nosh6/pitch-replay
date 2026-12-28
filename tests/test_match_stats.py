@@ -2,7 +2,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from pitch_replay.match_stats import entries_22, match_summary, territory
+from pitch_replay.match_stats import entries_22, locate_phases, match_summary, territory
 from pitch_replay.web import write_report
 from pitch_replay.tracking import FRAME_COLUMNS, Clip, MatchMeta, Segment, TeamMeta, save_clip
 
@@ -36,6 +36,20 @@ def test_a_close_up_or_a_conversion_does_not_start_a_new_visit():
     found = entries_22(line(times, 40.0), 100.0, events)
     assert found.start_s.tolist() == [0.0, 200.0]
     assert found.points.tolist() == [7, 0]
+
+
+def test_a_try_counts_in_one_of_two_close_visits():
+    times = np.arange(0.0, 60.0)
+    x = np.zeros(60)
+    x[10:20] = x[28:40] = 40
+    events = pd.DataFrame({"t": [30.0], "team": "home", "type": ["try"]})
+    assert entries_22(line(times, x), 100.0, events).points.tolist() == [0, 5]
+
+
+def test_a_lineout_in_midfield_is_not_placed():
+    phases = pd.DataFrame({"start_s": [0, 0], "end_s": [5, 5], "type": ["lineout", "scrum"]})
+    placed = locate_phases(line(np.arange(5.0), 10.0), phases, 70.0)
+    assert np.isnan(placed.x[0]) and placed.x[1] == 10
 
 
 def test_territory_follows_the_direction_of_attack():

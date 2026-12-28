@@ -23,6 +23,8 @@ STILL_MPS = 0.4  # position noise alone reaches 0.2 m/s on a motionless player
 HIGH_SPEED_MPS = 5.5
 SPRINT_MPS = 7.0
 ENTRY_MIN_S = 2.0
+LINEOUT_REACH_M = 18.0  # 15 m, and the error on the middle of the group
+FASTEST_MPS = 10.0  # beyond, the track jumped from one player to another
 ENTRY_GAP_S = 6.0  # play seen elsewhere for this long ends a visit
 UNSEEN_GAP_S = 45.0
 SCORE_WINDOW_S = 15.0  # a try or kick this soon after a visit belongs to it
@@ -109,9 +111,12 @@ def entries_22(line: pd.DataFrame, length: float, events=None) -> pd.DataFrame:
             if part.duration.sum() < ENTRY_MIN_S or not part.active.any():
                 continue
             start, end = part.t.iloc[0], part.t.iloc[-1]
-            scored = own.loc[credited.between(start - 3, end + SCORE_WINDOW_S)]
-            points = int(sum(POINTS.get(kind, 0) for kind in scored.type))
-            rows.append((team, start, end, part.duration.sum(), points))
+            rows.append([team, start, end, part.duration.sum(), 0])
+        for t, kind in zip(credited, own.type):
+            # The latest visit begun by then: two close ones must not share a try.
+            begun = [r for r in rows if r[0] == team and r[1] - 3 <= t]
+            if begun and t <= begun[-1][2] + SCORE_WINDOW_S:
+                begun[-1][4] += POINTS.get(kind, 0)
     result = pd.DataFrame(rows, columns=["team", "start_s", "end_s", "seen_s", "points"])
     return result.sort_values("start_s").reset_index(drop=True)
 
@@ -165,7 +170,7 @@ def running(clips) -> dict:
             "player_minutes_measured": float(minutes),
             "metres_per_player_minute": float(metres / minutes),
             "high_speed_metres_per_player_minute": float(fast / minutes),
-            "sprints": int((peaks >= SPRINT_MPS).sum()),
+            "sprints": int(((peaks >= SPRINT_MPS) & (peaks <= FASTEST_MPS)).sum()),
         }
     return result
 
@@ -217,13 +222,18 @@ def load_phases(path: Path) -> pd.DataFrame:
     return phases
 
 
-def locate_phases(line: pd.DataFrame, phases: pd.DataFrame) -> pd.DataFrame:
-    """Place of each hand-dated set piece, when its moment was filmed wide."""
+def locate_phases(line, phases, width: float) -> pd.DataFrame:
+    """Place of each hand-dated set piece, when its moment was filmed wide.
+
+    A lineout stands 5 to 15 m from touch: found elsewhere, it stays unplaced.
+    """
     result = phases.copy()
     for i, phase in phases.iterrows():
         seen = line.loc[line.t.between(phase.start_s, phase.end_s)]
         result.loc[i, ["x", "y"]] = seen[["x", "y"]].median() if len(seen) else np.nan
         result.loc[i, "home_sign"] = seen.home_sign.iloc[0] if len(seen) else np.nan
+    wrong = result.type.eq("lineout") & (result.y.abs() < width / 2 - LINEOUT_REACH_M)
+    result.loc[wrong, ["x", "y"]] = np.nan
     return result
 
 
@@ -280,6 +290,6 @@ def match_summary(folders, events=None, phases=None, half_time_s=None) -> dict:
         "shape": shape(clips),
     }
     if phases is not None:
-        placed = locate_phases(line, phases)
+        placed = locate_phases(line, phases, meta.pitch_width)
         result["phases"] = placed.astype(object).where(placed.notna(), None).to_dict("records")
     return result
