@@ -63,7 +63,7 @@ def _roles_from_kits(result, colours, kits):
     lab = colours[["L", "a", "b"]].to_numpy(float)
     distance = np.linalg.norm(lab[:, None] - known[None], axis=2)
     hue = np.linalg.norm(lab[:, None, 1:] - known[None, :, 1:], axis=2)
-    role = np.array(names)[distance.argmin(axis=1)]
+    role = np.array(names, dtype=object)[distance.argmin(axis=1)]
     role[hue.min(axis=1) > KIT_HUE_LIMIT] = "referee"
     assigned = dict(zip(colours.track_id, role))
     result["role"] = result.track_id.map(assigned).fillna("unknown")

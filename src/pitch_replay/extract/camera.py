@@ -239,6 +239,13 @@ class LineSolver:
         }
 
 
+@dataclass(frozen=True)
+class View:
+    pose: Pose
+    rays: np.ndarray  # directions of its features, in pitch axes
+    features: np.ndarray
+
+
 class Scenery:
     """Solved frames, matched by local features to orient new ones."""
 
@@ -262,28 +269,47 @@ class Scenery:
         d = np.sqrt(descriptors / (descriptors.sum(axis=1, keepdims=True) + 1e-7))
         return centred(pixels, width, height), d.astype(np.float32)
 
-    def add(self, described, pose, name=None):
+    def view(self, described, pose):
         points, descriptors = described
         ideal = straighten(points, self.camera, pose.focal)
         rays = np.column_stack((ideal / pose.focal, np.ones(len(ideal))))
-        self.views.append((pose, rays @ pose.rotation, descriptors, name))
+        return View(pose, rays @ pose.rotation, descriptors)
+
+    def add(self, described, pose):
+        self.views.append(self.view(described, pose))
+
+    def spread(self, count):
+        """Views that together cover every direction and zoom, best first."""
+        ahead = np.array([v.pose.rotation[2] for v in self.views])
+        zoom = np.log([v.pose.focal for v in self.views])
+        # Farthest-point selection; 0.35 of zoom counts like about 9 degrees.
+        place = np.column_stack((ahead / 0.15, zoom / 0.35))
+        chosen, apart = [], np.full(len(place), np.inf)
+        while len(chosen) < min(count, len(place)):
+            chosen.append(int(apart.argmax()))
+            step = np.linalg.norm(place - place[chosen[-1]], axis=1)
+            apart = np.minimum(apart, step)
+        return chosen
 
     def nearest(self, pose, count):
-        ahead = np.array([v[0].rotation[2] for v in self.views])
-        zoom = np.log([v[0].focal / pose.focal for v in self.views])
+        ahead = np.array([v.pose.rotation[2] for v in self.views])
+        zoom = np.log([v.pose.focal / pose.focal for v in self.views])
         apart = np.degrees(np.arccos(np.clip(ahead @ pose.rotation[2], -1, 1)))
         return np.argsort(apart * pose.focal / 45 + np.abs(zoom))[:count]
 
     def locate(self, described, candidates, minimum=25, enough=120):
-        """Best pose from the candidate views: (pose, inliers, rays) or None."""
+        """Best pose from candidate views, given as numbers or as `View`s.
+
+        Returns (pose, inliers, rays) or None.
+        """
         points, descriptors = described
         if len(points) < minimum:
             return None
         best = None
         matcher = cv2.BFMatcher()
         for i in candidates:
-            view, rays, known, _ = self.views[i]
-            guess = view.focal
+            view = i if isinstance(i, View) else self.views[i]
+            rays, known, guess = view.rays, view.features, view.pose.focal
             if len(known) < minimum:
                 continue
             pairs = matcher.knnMatch(descriptors, known, k=2)
@@ -310,16 +336,16 @@ class Scenery:
 
 
     def save(self, path):
-        count = [len(v[1]) for v in self.views]
+        count = [len(v.rays) for v in self.views]
         np.savez_compressed(
             path,
             count=count,
-            rotation=np.array([v[0].rotation for v in self.views]),
-            focal=np.array([v[0].focal for v in self.views]),
-            rays=np.concatenate([v[1] for v in self.views]).astype(np.float32),
+            rotation=np.array([v.pose.rotation for v in self.views]),
+            focal=np.array([v.pose.focal for v in self.views]),
+            rays=np.concatenate([v.rays for v in self.views]).astype(np.float32),
             # RootSIFT components lie in 0..1 and lose nothing useful in 8 bits.
             features=np.concatenate(
-                [np.clip(v[2] * 255, 0, 255).round().astype(np.uint8) for v in self.views]
+                [np.clip(v.features * 255, 0, 255).round().astype(np.uint8) for v in self.views]
             ),
         )
 
@@ -331,7 +357,7 @@ class Scenery:
                 part = slice(end - data["count"][i], end)
                 pose = Pose(data["rotation"][i], float(data["focal"][i]))
                 known = features[part].astype(np.float32) / 255
-                self.views.append((pose, rays[part].astype(float), known, None))
+                self.views.append(View(pose, rays[part].astype(float), known))
         return self
 
 
@@ -350,6 +376,7 @@ class CameraTracker:
         self.solver = LineSolver(camera)
         self.ignore = ignore  # overlays, as fractions of the image (x1, y1, x2, y2)
         self.retry = retry
+        self.anchors = scenery.spread(40)
         self.last = None  # view of the previous solved frame
         self.missed = 0
 
@@ -366,24 +393,22 @@ class CameraTracker:
         described = self.scenery.describe(small, ignore=overlays)
         found = None
         if self.last is not None:
-            near = Scenery.__new__(Scenery)
-            near.camera, near.views = self.camera, [self.last]
-            found = near.locate(described, [0], minimum=40)
+            found = self.scenery.locate(described, [self.last], minimum=40)
             if found is None:
-                nearest = self.scenery.nearest(self.last[0], 4)
+                nearest = self.scenery.nearest(self.last.pose, 4)
                 found = self.scenery.locate(described, nearest)
         if found is None:
-            count = len(self.scenery.views)
-            found = self.scenery.locate(described, range(count), minimum=30)
+            found = self.scenery.locate(described, self.anchors, minimum=30)
+            if found is not None:
+                # A closer view gives more matches, spread over the whole image.
+                nearest = self.scenery.nearest(found[0], 4)
+                found = self.scenery.locate(described, nearest) or found
         solved = None if found is None else self._align(small, overlays, found)
         if solved is None:
             self.last, self.missed = None, self.missed + 1
             return None
         self.missed = 0
-        store = Scenery.__new__(Scenery)
-        store.camera, store.views = self.camera, []
-        store.add(described, solved[0])
-        self.last = store.views[0]
+        self.last = self.scenery.view(described, solved[0])
         return solved
 
     def _align(self, small, overlays, found):

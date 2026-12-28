@@ -62,7 +62,7 @@ def _settings(value):
                 pd.util.hash_pandas_object(value, index=True).values.tobytes()
             ).hexdigest(),
         }
-    if isinstance(value, np.ndarray):
+    if isinstance(value, (np.ndarray, np.generic)):
         return value.tolist()
     if isinstance(value, Path):
         if value.is_file():
@@ -434,8 +434,8 @@ def run_extract(
             pitch_length=length,
             pitch_width=width,
             sport=pitch.sport,
-            stock_detector=isinstance(detector, RFDetrDetector)
-            and detector.weights is None,
+            stock_detector=getattr(detector, "stock_ball", False)
+            or (isinstance(detector, RFDetrDetector) and detector.weights is None),
         )
         ball = stage("ball", lambda: select_ball(ball_dets, mappings, fps))
         role_by_id = roles.set_index("track_id").role.to_dict()
