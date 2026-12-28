@@ -128,6 +128,24 @@ def test_web_command_writes_a_page_that_matches_the_clip(folder, tmp_path, capsy
     )
 
 
+def test_several_folders_make_one_page_in_match_order(folder, tmp_path):
+    clip = load_clip(folder)
+    fps = clip.meta.fps
+    video = _footage(tmp_path / "match.mp4", int(2 * fps) + clip.meta.n_frames + 5, fps)
+    clip.meta.video_start_s = 2.0
+    save_clip(clip, tmp_path / "later")
+    out = tmp_path / "player"
+    later, first = str(tmp_path / "later"), str(folder)
+    assert main(["web", later, first, "-o", str(out), "--video", str(video)]) == 0
+    text = (out / "match.js").read_text(encoding="utf-8")
+    match = json.loads(text[len("window.MATCH=") : -2])
+    assert match["title"] == "match"
+    assert [s["title"] for s in match["sequences"]] == ["0:00 – 0:00", "0:02 – 0:02"]
+    for sequence in match["sequences"]:
+        assert _written(out / sequence["folder"])["title"] == sequence["title"]
+        assert (out / sequence["folder"] / "video.mp4").exists()
+
+
 def test_encoded_video_starts_at_the_tracking_window(folder, tmp_path):
     clip = load_clip(folder)
     fps = clip.meta.fps

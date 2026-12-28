@@ -134,6 +134,8 @@ Speeds are one-second averages, and are left out where a track is interrupted. S
 one frame, and Shift with the arrows moves one second. `--lang fr` gives a French
 page and `--video PATH` points to footage that moved. The folder holds a re-encoded
 copy of the footage without sound, so share it only if you may share the footage.
+Give several folders to get one page with a list of sequences, ordered and named by
+their start in the footage.
 Folders extracted before this command existed have no pitch lines or discarded
 detections; extract again to add them.
 

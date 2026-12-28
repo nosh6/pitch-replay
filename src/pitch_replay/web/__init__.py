@@ -161,6 +161,12 @@ def _encode(clip, video, target):
         raise RuntimeError(f"video encoding failed: {done.stderr.strip()}")
 
 
+def _script(name, data):
+    # "<" is escaped so that no name can close the script element.
+    text = json.dumps(data, separators=(",", ":"), allow_nan=False)
+    return f"window.{name}={text.replace('<', chr(92) + 'u003c')};\n"
+
+
 def write_player(
     clip: Clip,
     out_dir: Path,
@@ -179,18 +185,53 @@ def write_player(
     out_dir.mkdir(parents=True, exist_ok=True)
     width, height = _source_size(source)
     data = player_data(clip, width, height, title or Path(source).stem, lang)
-    # "<" is escaped so that no name can close the script element.
-    text = json.dumps(data, separators=(",", ":"), allow_nan=False).replace(
-        "<", "\\u003c"
-    )
+    text = _script("CLIP", data)
     page = files(__package__).joinpath("player.html").read_text(encoding="utf-8")
     with tempfile.TemporaryDirectory(prefix=".web-", dir=out_dir) as temp:
         staging = Path(temp)
         if progress:
             progress("encoding video")
         _encode(clip, source, staging / "video.mp4")
-        (staging / "clip.js").write_text(f"window.CLIP={text};\n", encoding="utf-8")
+        (staging / "clip.js").write_text(text, encoding="utf-8")
         (staging / "index.html").write_text(page, encoding="utf-8")
         for name in ("video.mp4", "clip.js", "index.html"):
             (staging / name).replace(out_dir / name)
+    return out_dir / "index.html"
+
+
+def _clock(seconds):
+    minutes, seconds = divmod(int(seconds), 60)
+    return f"{minutes}:{seconds:02d}"
+
+
+def write_match(
+    clips: list[Clip],
+    out_dir: Path,
+    video: Path | None = None,
+    title: str | None = None,
+    lang: str = "en",
+    progress: Callable[[str], None] | None = None,
+) -> Path:
+    """One page to choose between sequences, each a complete player in a folder.
+
+    Sequences are ordered and named by where they start in the source video.
+    """
+    if not clips:
+        raise ValueError("no sequence to write")
+    clips = sorted(clips, key=lambda c: c.meta.video_start_s)
+    out_dir = Path(out_dir)
+    sequences = []
+    for number, clip in enumerate(clips, 1):
+        start = clip.meta.video_start_s
+        name = f"{_clock(start)} – {_clock(start + clip.duration)}"
+        if progress:
+            progress(f"sequence {number}/{len(clips)}: {name}")
+        folder = f"{number:03d}"
+        write_player(clip, out_dir / folder, video, name, lang)
+        sequences.append({"folder": folder, "title": name})
+    source = video or clips[0].meta.source_video
+    match = {"title": title or Path(source).stem, "lang": lang, "sequences": sequences}
+    page = files(__package__).joinpath("match.html").read_text(encoding="utf-8")
+    (out_dir / "match.js").write_text(_script("MATCH", match), encoding="utf-8")
+    (out_dir / "index.html").write_text(page, encoding="utf-8")
     return out_dir / "index.html"

@@ -18,7 +18,7 @@ from .stats import summary
 from .synthetic import synthetic_clip
 from .tracking import load_clip, save_clip
 from .viewer import run_viewer
-from .web import LANGUAGES, write_player
+from .web import LANGUAGES, write_match, write_player
 
 
 class _Parser(argparse.ArgumentParser):
@@ -78,7 +78,7 @@ def _parser():
             p.add_argument("--no-hud", action="store_true")
 
     web = sub.add_parser("web", help="write a browser player with detections drawn")
-    web.add_argument("folder", type=Path)
+    web.add_argument("folders", type=Path, nargs="+", metavar="folder")
     web.add_argument("-o", type=Path, required=True)
     web.add_argument("--video", type=Path, help="source footage, if it moved")
     web.add_argument("--title", help="default: the video's file name")
@@ -226,8 +226,9 @@ def main(argv: list[str] | None = None) -> int:
         elif args.command in ("calibrate", "extract"):
             _extract_command(args)
         elif args.command == "web":
-            page = write_player(
-                load_clip(args.folder),
+            clips = [load_clip(folder) for folder in args.folders]
+            page = (write_player if len(clips) == 1 else write_match)(
+                clips[0] if len(clips) == 1 else clips,
                 args.o,
                 args.video,
                 args.title,
