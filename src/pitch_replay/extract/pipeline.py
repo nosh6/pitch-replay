@@ -16,6 +16,7 @@ from .video import VideoReader
 from .shots import find_segments
 from .detect import Detector, RFDetrDetector
 from .track import track_people
+from .pitch_track import look_at_people, track_on_pitch
 from .calibration import (
     PitchMapper,
     FrameMapping,
@@ -24,7 +25,7 @@ from .calibration import (
 )
 from .homography import CalibrationError, Lens, visible_polygon
 from .teams import track_colours, assign_roles
-from .cleanup import stitch_tracks, clean_tracks
+from .cleanup import clean_tracks
 from .ball import select_ball
 
 ARTIFACTS = (
@@ -201,7 +202,9 @@ def run_extract(
             return result
 
         dets = stage("detections", detections)
-        tracks = stage("people tracks", lambda: track_people(dets, fps, shots))
+        # Image tracks only tell the mapper what is not grass; identities are
+        # decided after calibration, in metres.
+        tracks = stage("image tracks", lambda: track_people(dets, fps, shots))
         if isinstance(mapper, KeyframeFlowMapper):
             mapper.boxes = tracks
         mapping_key = _key(
@@ -312,12 +315,35 @@ def run_extract(
             for f in range(s.start_frame, s.end_frame + 1)
         }
 
+        people = dets.loc[
+            dets.cls.ne("ball") & dets.frame.isin(sid_by_frame)
+        ].reset_index(drop=True)
+        look_key = _key(
+            source, people, Path(__file__).with_name("pitch_track.py").read_text()
+        )
+        look_path = cache / f"looks-{look_key}.npy"
+
+        def sample_looks():
+            if look_path.exists():
+                return np.load(look_path, allow_pickle=False)
+            sampled = look_at_people(people, reader)
+            with tempfile.NamedTemporaryFile(dir=cache, suffix=".npy") as file:
+                np.save(file.name, sampled)
+                Path(file.name).replace(look_path)
+            return sampled
+
+        looks = stage("kit colours", sample_looks)
+        tracks = stage(
+            "people tracks",
+            lambda: track_on_pitch(people, fps, segments, mappings, looks),
+        )
+
         def positions():
             rows = []
             for f, g in tracks.groupby("frame"):
                 if f not in sid_by_frame:
                     continue
-                xy = mappings[f].to_pitch(np.column_stack(((g.x1 + g.x2) / 2, g.y2)))
+                xy = g[["foot_x", "foot_y"]].to_numpy(float)
                 for r, (x, y) in zip(g.itertuples(), xy):
                     if np.isfinite([x, y]).all():
                         rows.append(
@@ -389,8 +415,7 @@ def run_extract(
             & (pos.x.abs() <= length / 2 + 2)
             & (pos.y.abs() <= width / 2 + 2)
         ].copy()
-        stitched = stage("stitching", lambda: stitch_tracks(pos, roles, fps))
-        cleaned = stage("clean-up", lambda: clean_tracks(stitched, fps, segments))
+        cleaned = stage("clean-up", lambda: clean_tracks(pos, fps, segments))
         ball_dets = dets.copy(deep=False)
         ball_dets.attrs.update(
             pitch_length=length,
@@ -438,9 +463,9 @@ def run_extract(
 
         def write_artifacts(staging):
             save_clip(clip, staging)
-            # Match each actual observed box to its final stitched ID; never draw
+            # Match each actual observed box to its final ID; never draw
             # a carry or an interpolated ball as an image-space measurement.
-            link = stitched[["frame", "original_track_id", "track_id"]]
+            link = pos[["frame", "original_track_id", "track_id"]]
             observed = cleaned.loc[cleaned.observed, ["frame", "track_id"]]
             link = link.merge(observed, on=["frame", "track_id"])
             boxes = tracks.merge(

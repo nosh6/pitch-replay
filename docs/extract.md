@@ -105,7 +105,19 @@ CLI options include `--detector-weights`, `--model-size`, `--resolution` and
 `--device auto|mps|cuda|cpu`. Auto prefers MPS, CUDA, then CPU. CPU extraction
 is slower than real time; timing depends on the machine and resolution.
 
-ByteTrack comes from MIT `supervision>=0.19,<0.31`: 0.19 introduced the parameter
+People are followed on the pitch, after calibration, not in the image. Each box
+gives a ground point in metres (hidden feet are guessed from the usual height)
+and a colour description. A track accepts the nearest box that a person could
+have reached, and never one that clearly wears another kit. Kits are learned
+from upright, clearly visible people, then recognised from the whole body, so
+that bent or kneeling players keep their team. Low-confidence boxes only extend
+a track while they stay still or bridge half a second; fragments up to four
+seconds apart are joined when place and kit agree. Two team-mates who disappear
+together, as in a scrum, can still swap numbers. It works at about 6 images a
+second as well as at full rate.
+
+ByteTrack now only tells the calibration which pixels are people. It
+comes from MIT `supervision>=0.19,<0.31`: 0.19 introduced the parameter
 names used here; 0.31 removed ByteTrack. The lock resolves 0.28.0 because RF-DETR's
 `pyDeprecate<0.8` requirement excludes supervision 0.29/0.30. Tracking and detector
 tests cover the resolved API. `opencv-python>=4.10,<5` is the sole declared
@@ -202,5 +214,5 @@ Check code, weights and data rights separately. Python callers can customise
 
 Measurements cover visible tracks, not named players or full-match totals.
 Similar kits, people projecting inside the pitch, ball false positives, flow
-drift where no line is visible, and mistaken fragment stitching remain limitations. Possession/pass
+drift where no line is visible, and swapped team-mates remain limitations. Possession/pass
 counts are rough heuristics. Check the overlay and add anchors when needed.
