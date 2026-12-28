@@ -5,9 +5,12 @@ import math
 import numpy as np
 import pandas as pd
 
+from . import rugby
 from .tracking import Clip
 
 SPRINT_THRESHOLD_MPS = 7.0
+# The front line needs most of the fifteen in shot for a median to describe it.
+RUGBY_LINE_MIN_PLAYERS = 10
 
 
 def _usable_rows(clip: Clip) -> pd.DataFrame:
@@ -68,7 +71,9 @@ def possession_share(clip: Clip) -> dict[str, float]:
     return _share(possession(clip))
 
 
-def _pass_events(owners: pd.DataFrame) -> np.ndarray:
+def _pass_events(clip: Clip, owners: pd.DataFrame) -> np.ndarray:
+    if clip.meta.sport == "rugby":
+        return rugby.pass_events(clip)
     events = np.zeros((len(owners), 2), dtype=np.int64)
     known = owners.dropna()
     previous_id, previous_role = known.owner_track_id.shift(), known.owner_role.shift()
@@ -82,8 +87,8 @@ def _pass_events(owners: pd.DataFrame) -> np.ndarray:
     return events
 
 
-def _passes(owners: pd.DataFrame) -> dict[str, int]:
-    totals = _pass_events(owners).sum(axis=0)
+def _passes(clip: Clip, owners: pd.DataFrame) -> dict[str, int]:
+    totals = _pass_events(clip, owners).sum(axis=0)
     return {role: int(totals[i]) for i, role in enumerate(("home", "away"))}
 
 
@@ -100,11 +105,11 @@ def cumulative_team_stats(clip: Clip) -> tuple[np.ndarray, np.ndarray]:
     shares = np.divide(
         counts, total, out=np.zeros(counts.shape, dtype=float), where=total != 0
     )
-    return shares, _pass_events(owners).cumsum(axis=0)
+    return shares, _pass_events(clip, owners).cumsum(axis=0)
 
 
 def pass_count(clip: Clip) -> dict[str, int]:
-    return _passes(possession(clip))
+    return _passes(clip, possession(clip))
 
 
 def heatmap(clip: Clip, role: str, cell_m: float = 1.0) -> np.ndarray:
@@ -112,7 +117,7 @@ def heatmap(clip: Clip, role: str, cell_m: float = 1.0) -> np.ndarray:
         raise ValueError("cell_m must be positive")
     df = _usable_rows(clip)
     df = df.loc[df.role == role]
-    length, width = clip.meta.pitch_length, clip.meta.pitch_width
+    length, width = clip.meta.playing_length, clip.meta.pitch_width
     xedges = (
         np.minimum(np.arange(math.ceil(length / cell_m) + 1) * cell_m, length)
         - length / 2
@@ -195,13 +200,16 @@ def summary(clip: Clip) -> dict:
         if directions
         else None,
     }
-    return {
+    result = {
         "possession_share": _share(owners),
-        "pass_count": _passes(owners),
+        "pass_count": _passes(clip, owners),
         "tracks": tracks,
         "teams": teams,
         "attack_directions": direction_info,
     }
+    if clip.meta.sport == "rugby":
+        result["rugby"] = rugby.summary(clip)
+    return result
 
 
 def attack_directions(clip: Clip) -> dict[str, int] | None:
@@ -320,7 +328,8 @@ def _position_points(clip):
 
 
 def _keeper_excluded(points, sign, meta):
-    if sign is None or len(points) < 2:
+    # Rugby has no goalkeeper; its full-back is part of the team shape.
+    if meta.sport == "rugby" or sign is None or len(points) < 2:
         return points
     depth = sign * points[:, 0]
     order = np.argsort(depth)
@@ -414,6 +423,12 @@ def _inside(polygon, points):
 def _line(clip, frame, points, sign):
     if sign is None or len(points) < 4:
         return None
+    if clip.meta.sport == "rugby":
+        # The front line, not the back three covering kicks: a median ignores them.
+        if len(points) < RUGBY_LINE_MIN_PLAYERS:
+            return None
+        x = float(np.median(points[:, 0]))
+        return {"x": x, "height_m": float(sign * x + clip.meta.pitch_length / 2)}
     x = points[np.argmin(sign * points[:, 0]), 0]
     polygon = clip.visible_polygon(frame)
     edge = clip.meta.pitch_width / 2 - 0.5
@@ -443,12 +458,12 @@ def _control(clip, frame, cell_m, points):
     if polygon is None:
         return None
     nx, ny = (
-        round(clip.meta.pitch_length / cell_m),
+        round(clip.meta.playing_length / cell_m),
         round(clip.meta.pitch_width / cell_m),
     )
     if nx < 1 or ny < 1:
         raise ValueError("cell size exceeds pitch dimensions")
-    xs = ((np.arange(nx, dtype=np.float32) + 0.5) / nx - 0.5) * clip.meta.pitch_length
+    xs = ((np.arange(nx, dtype=np.float32) + 0.5) / nx - 0.5) * clip.meta.playing_length
     ys = ((np.arange(ny, dtype=np.float32) + 0.5) / ny - 0.5) * clip.meta.pitch_width
     distances = [
         np.min(

@@ -6,10 +6,12 @@ from pathlib import Path
 from typing import Protocol
 import cv2
 import numpy as np
+from ..sports import SPORTS, Pitch
 from ..tracking import Segment
 from .video import VideoReader
-from .homography import CalibrationError, fit_homography, project
-from .pitch_model import landmarks
+from .homography import CalibrationError, Lens, fit_homography, project
+from .lines import line_samples, refine_on_lines
+from .pitch_model import pitch_landmarks
 
 
 @dataclass
@@ -33,6 +35,12 @@ class Calibration:
     pitch_length: float
     pitch_width: float
     keyframes: list[Keyframe]
+    sport: str = "football"  # files written before rugby support carry no sport
+    in_goal: float = 0.0
+
+    @property
+    def pitch(self) -> Pitch:
+        return Pitch(self.sport, self.pitch_length, self.pitch_width, self.in_goal)
 
 
 def save_calibration(c: Calibration, path: Path) -> None:
@@ -55,8 +63,10 @@ def load_calibration(path: Path) -> Calibration:
             for k in data["keyframes"]
         ]
         c = Calibration(**data)
+        if c.sport not in SPORTS:
+            raise ValueError(f"unknown sport: {c.sport}")
         # Incomplete click sessions are valid files; extraction validates their fits.
-        table = landmarks(c.pitch_length, c.pitch_width)
+        table = pitch_landmarks(c.pitch)
         for k in c.keyframes:
             for name, point in k.points.items():
                 if (
@@ -75,7 +85,7 @@ def load_calibration(path: Path) -> Calibration:
 def validate_calibration(c):
     if not np.isfinite(c.fps) or c.fps <= 0:
         raise CalibrationError("calibration fps must be positive")
-    table = landmarks(c.pitch_length, c.pitch_width)
+    table = pitch_landmarks(c.pitch)
     if not c.keyframes:
         raise CalibrationError("calibration has no keyframes")
     fitted = {}
@@ -105,6 +115,12 @@ class FrameMapping:
     error_m: float
     usable: bool
     segment_id: int | None = None
+    lens: Lens | None = None  # H then maps lens-corrected pixels
+
+    def to_pitch(self, image_pts: np.ndarray) -> np.ndarray:
+        """Pitch metres of source pixels."""
+        points = image_pts if self.lens is None else self.lens.undistort(image_pts)
+        return project(self.H, points)
 
 
 class PitchMapper(Protocol):
@@ -201,6 +217,62 @@ class KeyframeFlowMapper:
                 )
         self.boxes = None  # pipeline may supply people boxes for the feature mask
 
+    def _motion(self, reader, segment, anchors):
+        """Camera motion into each frame, corrected on the painted lines.
+
+        `aligned` follows the camera from the first anchor on. Where two frames
+        in a row align with the lines, the motion between them comes from the
+        two alignments, so chaining it in either direction does not drift.
+        """
+        samples = line_samples(self.calibration.pitch)
+        motion, aligned, corrected = {}, None, False
+        previous = previous_boxes = None
+        for f in range(segment.start_frame, segment.end_frame + 1):
+            current = reader.read(f)
+            boxes = (
+                None
+                if self.boxes is None
+                else self.boxes.loc[
+                    self.boxes.frame.eq(f), ["x1", "y1", "x2", "y2"]
+                ].to_numpy()
+            )
+            A = None
+            if previous is not None:
+                A = motion[f] = camera_motion(previous, current, previous_boxes)
+            before, was_corrected = aligned, corrected
+            if f in anchors:
+                predicted = self._fits[f].H
+            elif aligned is not None and A is not None:
+                predicted = aligned @ np.linalg.inv(A)
+            else:
+                predicted = None
+            refined = (
+                None
+                if predicted is None
+                else refine_on_lines(
+                    current, predicted, self.calibration.pitch, boxes, samples=samples
+                )
+            )
+            corrected = refined is not None
+            aligned = refined if corrected else predicted
+            # An anchor restarts the alignment, so the motion into it must keep
+            # its own estimate: the closure at the anchor measures the error.
+            if corrected and was_corrected and A is not None:
+                target = refined
+                if f in anchors:
+                    target = refine_on_lines(
+                        current,
+                        before @ np.linalg.inv(A),
+                        self.calibration.pitch,
+                        boxes,
+                        samples=samples,
+                    )
+                if target is not None:
+                    step = np.linalg.inv(target) @ before
+                    motion[f] = step / step[2, 2]
+            previous, previous_boxes = current, boxes
+        return motion
+
     def map_frames(
         self, reader: VideoReader, segments: list[Segment]
     ) -> list[FrameMapping]:
@@ -214,19 +286,7 @@ class KeyframeFlowMapper:
             anchors = sorted(f for f in self._fits if s.start_frame <= f <= s.end_frame)
             if not s.usable or not anchors:
                 continue
-            motion = {}
-            previous = reader.read(s.start_frame)
-            for f in range(s.start_frame + 1, s.end_frame + 1):
-                current = reader.read(f)
-                boxes = (
-                    None
-                    if self.boxes is None
-                    else self.boxes.loc[
-                        self.boxes.frame.eq(f - 1), ["x1", "y1", "x2", "y2"]
-                    ].to_numpy()
-                )
-                motion[f] = camera_motion(previous, current, boxes)
-                previous = current
+            motion = self._motion(reader, s, anchors)
             for f in range(s.start_frame, s.end_frame + 1):
                 if f in self._fits:
                     fit = self._fits[f]
@@ -284,7 +344,7 @@ class KeyframeFlowMapper:
                 pixels = np.column_stack((xs.ravel(), ys.ravel()))
                 pa, pb = project(a, pixels), project(b, pixels)
                 length, width = (
-                    self.calibration.pitch_length,
+                    self.calibration.pitch.playing_length,
                     self.calibration.pitch_width,
                 )
                 ok = (

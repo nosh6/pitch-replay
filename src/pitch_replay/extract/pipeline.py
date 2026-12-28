@@ -1,7 +1,8 @@
 """Extraction orchestration; only the Clip contract crosses into the viewer."""
 
 from collections.abc import Callable
-from dataclasses import dataclass, asdict, is_dataclass
+from dataclasses import dataclass, asdict, is_dataclass, replace
+from importlib.util import find_spec
 from hashlib import sha256
 import json
 from pathlib import Path
@@ -10,22 +11,33 @@ import shutil
 import time
 import numpy as np
 import pandas as pd
+from ..sports import DEFAULT_PITCHES, Pitch
 from ..tracking import Clip, MatchMeta, TeamMeta, Segment, FRAME_COLUMNS, save_clip
 from .video import VideoReader
 from .shots import find_segments
 from .detect import Detector, RFDetrDetector
 from .track import track_people
+from .pitch_track import look_at_people, track_on_pitch
 from .calibration import (
     PitchMapper,
     FrameMapping,
     KeyframeFlowMapper,
-    Calibration,
     Keyframe,
 )
-from .homography import CalibrationError, project, visible_polygon
+from .homography import CalibrationError, Lens, visible_polygon
 from .teams import track_colours, assign_roles
-from .cleanup import stitch_tracks, clean_tracks
+from .kits import ROLE_CHANCES, KitReader
+from .cleanup import clean_tracks
 from .ball import select_ball
+
+ARTIFACTS = (
+    "match.json",
+    "frames.parquet",
+    "boxes.parquet",
+    "view.parquet",
+    "detections.parquet",
+    "mapping.parquet",
+)
 
 
 @dataclass
@@ -37,6 +49,13 @@ class ExtractConfig:
     mapper: PitchMapper | None = None
     cache_dir: Path | None = None
     home_attacks: str | None = None
+    every: int = 1  # analyse one source frame in N
+    shots: list | None = None  # known camera shots; None detects them
+    # Lab torso colours {"home": (L, a, b), "away": (L, a, b)}. They keep team
+    # names stable between separately extracted passages of one match.
+    kits: dict | None = None
+    names: tuple[str, str] = ("Home", "Away")
+    kit_reader: KitReader | None = None  # network that names teams, see kits.py
 
 
 def _settings(value):
@@ -47,7 +66,7 @@ def _settings(value):
                 pd.util.hash_pandas_object(value, index=True).values.tobytes()
             ).hexdigest(),
         }
-    if isinstance(value, np.ndarray):
+    if isinstance(value, (np.ndarray, np.generic)):
         return value.tolist()
     if isinstance(value, Path):
         if value.is_file():
@@ -137,7 +156,7 @@ def run_extract(
     )
     cache.mkdir(parents=True, exist_ok=True)
     timings = {}
-    with VideoReader(video, config.start_s, config.end_s) as reader:
+    with VideoReader(video, config.start_s, config.end_s, config.every) as reader:
         n, fps = reader.info.n_frames, reader.info.fps
         mapper = config.mapper
         if isinstance(mapper, KeyframeFlowMapper):
@@ -164,10 +183,13 @@ def run_extract(
             "path": str(Path(video).resolve()),
             "size": stat.st_size,
             "mtime_ns": stat.st_mtime_ns,
-            "window": [reader.first, n],
+            "window": [reader.first, n, config.every],
             "fps": fps,
         }
-        shots = stage("segments", lambda: find_segments(reader))
+        shots = stage(
+            "segments",
+            lambda: find_segments(reader) if config.shots is None else config.shots,
+        )
         detector = (
             config.detector
             if config.detector is not None
@@ -192,7 +214,9 @@ def run_extract(
             return result
 
         dets = stage("detections", detections)
-        tracks = stage("people tracks", lambda: track_people(dets, fps, shots))
+        # Image tracks only tell the mapper what is not grass; identities are
+        # decided after calibration, in metres.
+        tracks = stage("image tracks", lambda: track_people(dets, fps, shots))
         if isinstance(mapper, KeyframeFlowMapper):
             mapper.boxes = tracks
         mapping_key = _key(
@@ -203,7 +227,9 @@ def run_extract(
             Path(__file__).with_name("calibration.py").read_text(),
             Path(__file__).with_name("auto_pitch.py").read_text(),
             Path(__file__).with_name("homography.py").read_text(),
+            Path(__file__).with_name("lines.py").read_text(),
             Path(__file__).with_name("pitch_model.py").read_text(),
+            Path(__file__).parents[1].joinpath("sports.py").read_text(),
         )
         map_path = cache / f"mappings-{mapping_key}.npz"
 
@@ -212,10 +238,20 @@ def run_extract(
                 with np.load(map_path, allow_pickle=False) as data:
                     return [
                         FrameMapping(
-                            H if valid else None, float(error), bool(valid), int(sid)
+                            H if valid else None,
+                            float(error),
+                            bool(valid),
+                            int(sid),
+                            Lens(float(k1), reader.info.width, reader.info.height)
+                            if k1
+                            else None,
                         )
-                        for H, error, valid, sid in zip(
-                            data["H"], data["error"], data["usable"], data["sid"]
+                        for H, error, valid, sid, k1 in zip(
+                            data["H"],
+                            data["error"],
+                            data["usable"],
+                            data["sid"],
+                            data["k1"],
                         )
                     ]
             result = (
@@ -243,13 +279,15 @@ def run_extract(
                     error=np.array([m.error_m for m in result]),
                     usable=np.array([m.usable for m in result]),
                     sid=np.array([m.segment_id for m in result]),
+                    k1=np.array([0.0 if m.lens is None else m.lens.k1 for m in result]),
                 )
                 Path(file.name).replace(map_path)
             return result
 
         mappings = stage("pitch mapping", mapping)
-        length = getattr(getattr(mapper, "calibration", None), "pitch_length", 105.0)
-        width = getattr(getattr(mapper, "calibration", None), "pitch_width", 68.0)
+        pitch = _mapper_pitch(mapper)
+        # Everything measured on the ground includes a rugby in-goal.
+        length, width = pitch.playing_length, pitch.width
         view_path = (
             cache
             / f"view-{_key(mapping_key, length, width, Path(__file__).with_name('homography.py').read_text())}.parquet"
@@ -288,15 +326,43 @@ def run_extract(
             if s.usable
             for f in range(s.start_frame, s.end_frame + 1)
         }
-        length = getattr(getattr(mapper, "calibration", None), "pitch_length", 105.0)
-        width = getattr(getattr(mapper, "calibration", None), "pitch_width", 68.0)
+
+        people = dets.loc[
+            dets.cls.ne("ball") & dets.frame.isin(sid_by_frame)
+        ].reset_index(drop=True)
+        look_key = _key(
+            source,
+            people,
+            Path(__file__).with_name("pitch_track.py").read_text(),
+            Path(__file__).with_name("light.py").read_text(),
+            Path(__file__).with_name("shirt_numbers.py").read_text(),
+            find_spec("rapidocr_onnxruntime") is not None,
+        )
+        look_path = cache / f"looks-{look_key}.npy"
+
+        def sample_looks():
+            if look_path.exists():
+                return np.load(look_path, allow_pickle=False)
+            sampled = look_at_people(people, reader)
+            with tempfile.NamedTemporaryFile(dir=cache, suffix=".npy") as file:
+                np.save(file.name, sampled)
+                Path(file.name).replace(look_path)
+            return sampled
+
+        looks = stage("kit colours", sample_looks)
+        if config.kit_reader is not None:
+            people = stage("kits", lambda: _read_kits(config.kit_reader, people, reader))
+        tracks = stage(
+            "people tracks",
+            lambda: track_on_pitch(people, fps, segments, mappings, looks),
+        )
 
         def positions():
             rows = []
             for f, g in tracks.groupby("frame"):
                 if f not in sid_by_frame:
                     continue
-                xy = project(mappings[f].H, np.column_stack(((g.x1 + g.x2) / 2, g.y2)))
+                xy = g[["foot_x", "foot_y"]].to_numpy(float)
                 for r, (x, y) in zip(g.itertuples(), xy):
                     if np.isfinite([x, y]).all():
                         rows.append(
@@ -334,11 +400,16 @@ def run_extract(
 
         pos = stage("projection", positions)
         colour_key = _key(
-            source, tracks, Path(__file__).with_name("teams.py").read_text()
+            source,
+            tracks,
+            Path(__file__).with_name("teams.py").read_text(),
+            Path(__file__).with_name("light.py").read_text(),
         )
         colour_path = cache / f"colours-{colour_key}.parquet"
 
         def sample_colours():
+            if config.kit_reader is not None:
+                return pd.DataFrame(columns=["track_id", "L", "a", "b"])
             if colour_path.exists():
                 return pd.read_parquet(colour_path)
             sampled = track_colours(tracks, reader)
@@ -356,7 +427,23 @@ def run_extract(
                 right_on="track_id",
                 suffixes=("", "_image"),
             )
-            return assign_roles(colour[["track_id", "L", "a", "b"]], pos, length, width)
+            chances = None
+            if config.kit_reader is not None:
+                box = ["frame", "x1", "y1", "x2", "y2"]
+                chances = tracks.rename(columns={"track_id": "original_track_id"})
+                chances = chances.merge(people[[*box, *ROLE_CHANCES]], on=box).merge(
+                    pos[["frame", "original_track_id", "track_id"]],
+                    on=["frame", "original_track_id"],
+                )
+            return assign_roles(
+                colour[["track_id", "L", "a", "b"]],
+                pos,
+                length,
+                width,
+                pitch.sport,
+                config.kits,
+                chances,
+            )
 
         roles, colours = stage("roles", teams)
         # Preserve all finite projections for whole-track off-pitch evidence;
@@ -366,10 +453,15 @@ def run_extract(
             & (pos.x.abs() <= length / 2 + 2)
             & (pos.y.abs() <= width / 2 + 2)
         ].copy()
-        stitched = stage("stitching", lambda: stitch_tracks(pos, roles, fps))
-        cleaned = stage("clean-up", lambda: clean_tracks(stitched, fps, segments))
+        cleaned = stage("clean-up", lambda: clean_tracks(pos, fps, segments))
         ball_dets = dets.copy(deep=False)
-        ball_dets.attrs.update(pitch_length=length, pitch_width=width)
+        ball_dets.attrs.update(
+            pitch_length=length,
+            pitch_width=width,
+            sport=pitch.sport,
+            stock_detector=getattr(detector, "stock_ball", False)
+            or (isinstance(detector, RFDetrDetector) and detector.weights is None),
+        )
         ball = stage("ball", lambda: select_ball(ball_dets, mappings, fps))
         role_by_id = roles.set_index("track_id").role.to_dict()
         rows = []
@@ -392,24 +484,26 @@ def run_extract(
             )
         meta = MatchMeta(
             fps,
-            TeamMeta("Home", colours["home_colour"]),
-            TeamMeta("Away", colours["away_colour"]),
+            TeamMeta(config.names[0], colours["home_colour"]),
+            TeamMeta(config.names[1], colours["away_colour"]),
             "Broadcast extraction: visible tracks",
             n,
             segments,
-            length,
-            width,
+            pitch.length,
+            pitch.width,
             source_video=str(Path(video).resolve()),
-            video_start_s=reader.first / fps,
+            video_start_s=reader.start_s,
             home_attacks=config.home_attacks,
+            sport=pitch.sport,
+            in_goal=pitch.in_goal,
         )
         clip = Clip(meta, pd.DataFrame(rows, columns=FRAME_COLUMNS), view=view)
 
         def write_artifacts(staging):
             save_clip(clip, staging)
-            # Match each actual observed box to its final stitched ID; never draw
+            # Match each actual observed box to its final ID; never draw
             # a carry or an interpolated ball as an image-space measurement.
-            link = stitched[["frame", "original_track_id", "track_id"]]
+            link = pos[["frame", "original_track_id", "track_id"]]
             observed = cleaned.loc[cleaned.observed, ["frame", "track_id"]]
             link = link.merge(observed, on=["frame", "track_id"])
             boxes = tracks.merge(
@@ -418,14 +512,15 @@ def run_extract(
                 right_on=["frame", "original_track_id"],
                 suffixes=("_old", ""),
             )
-            boxes = boxes.reindex(columns=["frame", "track_id", "x1", "y1", "x2", "y2"])
+            boxes = boxes.reindex(
+                columns=["frame", "track_id", "x1", "y1", "x2", "y2", "shirt"]
+            )
             ball_boxes = []
             for r in ball.itertuples():
                 candidates = dets.loc[dets.frame.eq(r.frame) & dets.cls.eq("ball")]
                 if candidates.empty:
                     continue
-                pts = project(
-                    mappings[r.frame].H,
+                pts = mappings[r.frame].to_pitch(
                     np.column_stack(
                         (
                             (candidates.x1 + candidates.x2) / 2,
@@ -437,7 +532,7 @@ def run_extract(
                 if distances.min() > 1e-4:
                     continue
                 b = candidates.iloc[int(np.argmin(distances))]
-                ball_boxes.append((r.frame, 0, b.x1, b.y1, b.x2, b.y2))
+                ball_boxes.append((r.frame, 0, b.x1, b.y1, b.x2, b.y2, -1))
             if ball_boxes:
                 boxes = pd.concat(
                     [boxes, pd.DataFrame(ball_boxes, columns=boxes.columns)],
@@ -445,8 +540,27 @@ def run_extract(
                 )
             boxes["frame"] = boxes.frame.astype("int32")
             boxes["track_id"] = boxes.track_id.astype("int32")
+            # Number on the shirt, for tracks where it was read with certainty.
+            boxes["shirt"] = boxes["shirt"].fillna(-1).astype("int32")
             boxes.sort_values(["frame", "track_id"]).to_parquet(
                 staging / "boxes.parquet", index=False
+            )
+            # Everything the detector reported, including what was later rejected.
+            dets.to_parquet(staging / "detections.parquet", index=False)
+            pd.DataFrame(
+                [
+                    (
+                        f,
+                        m.H.astype(float).ravel(),
+                        m.error_m,
+                        0.0 if m.lens is None else m.lens.k1,
+                    )
+                    for f, m in enumerate(mappings)
+                    if m.usable
+                ],
+                columns=["frame", "image_to_pitch", "error_m", "k1"],
+            ).astype({"frame": "int32"}).to_parquet(
+                staging / "mapping.parquet", index=False
             )
 
         def assemble():
@@ -485,6 +599,22 @@ def run_extract(
         return clip
 
 
+def _read_kits(kit_reader, people, reader):
+    people = people.assign(**{name: 0.0 for name in ROLE_CHANCES})
+    chances = np.zeros((len(people), len(ROLE_CHANCES)))
+    boxes = people[["x1", "y1", "x2", "y2"]].to_numpy(float)
+    for frame, rows in sorted(people.groupby("frame").indices.items()):
+        chances[rows] = kit_reader.read(reader.read(int(frame)), boxes[rows])
+    people[ROLE_CHANCES] = chances
+    return people
+
+
+def _mapper_pitch(mapper) -> Pitch:
+    """A custom mapper may expose `pitch`; without one it maps a football pitch."""
+    source = getattr(mapper, "calibration", mapper)
+    return getattr(source, "pitch", DEFAULT_PITCHES["football"])
+
+
 def _map_assisted_window(mapper, reader, shots, tracks):
     """Retain bracketing source anchors, and discover cuts outside the output window."""
     c = mapper.calibration
@@ -494,12 +624,9 @@ def _map_assisted_window(mapper, reader, shots, tracks):
     if first == 0 and left == 0 and right == last:
         return mapper.map_frames(reader, shots)
     with VideoReader(reader.path, left / c.fps, (right + 1) / c.fps) as extended:
-        shifted = Calibration(
-            c.video,
-            c.fps,
-            c.pitch_length,
-            c.pitch_width,
-            [
+        shifted = replace(
+            c,
+            keyframes=[
                 Keyframe(k.frame - left, k.points, k.confirmed)
                 for k in c.keyframes
                 if left <= k.frame <= right
@@ -517,14 +644,13 @@ def _map_assisted_window(mapper, reader, shots, tracks):
 def _publish_artifacts(staging, out_dir):
     """Stage serialization first; restore the previous bundle if publication fails.
 
-    Readers should wait for extraction to finish. Three-file replacement cannot
+    Readers should wait for extraction to finish. Multi-file replacement cannot
     be atomic against a concurrent reader or process kill on every platform.
     """
-    names = ("match.json", "frames.parquet", "boxes.parquet", "view.parquet")
     backup = Path(tempfile.mkdtemp(prefix=".previous-extract-", dir=out_dir))
     existed = set()
     try:
-        for name in names:
+        for name in ARTIFACTS:
             if (out_dir / name).exists():
                 shutil.copy2(out_dir / name, backup / name)
                 existed.add(name)
@@ -533,7 +659,7 @@ def _publish_artifacts(staging, out_dir):
         raise
     (backup / "manifest.json").write_text(json.dumps({"existed": sorted(existed)}))
     try:
-        for name in names:
+        for name in ARTIFACTS:
             if (staging / name).exists():
                 (staging / name).replace(out_dir / name)
             else:
@@ -549,7 +675,7 @@ def _publish_artifacts(staging, out_dir):
         # Rename, rather than re-serialize/copy, the preserved complete files.
         # If restoration is interrupted the remaining backups survive staging
         # cleanup and are discoverable on the next run.
-        for name in names:
+        for name in ARTIFACTS:
             if name in existed:
                 (backup / name).replace(out_dir / name)
             else:
@@ -572,7 +698,7 @@ def _recover_artifacts(out_dir):
             shutil.rmtree(backup)
             continue
         existed = set(state["existed"])
-        for name in ("match.json", "frames.parquet", "boxes.parquet", "view.parquet"):
+        for name in ARTIFACTS:
             if (backup / name).exists():
                 (backup / name).replace(Path(out_dir) / name)
             elif name not in existed:

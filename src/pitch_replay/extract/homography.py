@@ -24,6 +24,37 @@ def project(H: np.ndarray, image_pts: np.ndarray) -> np.ndarray:
         return q[:, :2] / q[:, 2:]
 
 
+@dataclass(frozen=True)
+class Lens:
+    """One radial term, about the image centre, in units of half the image width.
+
+    A straight painted line bends by several pixels on a long broadcast lens,
+    which no homography can represent. `undistort` gives the pixels a perfect
+    lens would have recorded; homographies apply to those.
+    """
+
+    k1: float
+    width: int
+    height: int
+
+    def _centred(self, points):
+        centre = np.array([self.width / 2, self.height / 2])
+        points = np.asarray(points, dtype=np.float64).reshape(-1, 2)
+        return (points - centre) / (self.width / 2), centre
+
+    def undistort(self, image_pts: np.ndarray) -> np.ndarray:
+        p, centre = self._centred(image_pts)
+        p = p * (1 + self.k1 * (p**2).sum(axis=1, keepdims=True))
+        return p * (self.width / 2) + centre
+
+    def distort(self, ideal_pts: np.ndarray) -> np.ndarray:
+        ideal, centre = self._centred(ideal_pts)
+        p = ideal
+        for _ in range(8):
+            p = ideal / (1 + self.k1 * (p**2).sum(axis=1, keepdims=True))
+        return p * (self.width / 2) + centre
+
+
 def unproject(H: np.ndarray, pitch_pts: np.ndarray) -> np.ndarray:
     return project(np.linalg.inv(H), pitch_pts)
 

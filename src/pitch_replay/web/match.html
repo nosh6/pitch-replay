@@ -1,0 +1,57 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Match player</title>
+<style>
+:root { color-scheme: dark; }
+* { box-sizing: border-box; min-width: 0; }
+html, body { height: 100%; }
+body { margin: 0; display: grid; grid-template-rows: auto minmax(0, 1fr); background: #071a13; color: #f3f7ef; font: 16px/1.5 "Avenir Next", "Segoe UI", Roboto, "Helvetica Neue", sans-serif; }
+header { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; padding: 10px clamp(16px, 2vw, 32px); }
+h1 { margin: 0 auto 0 0; font-size: 20px; line-height: 1.2; }
+button, select { min-height: 44px; min-width: 44px; max-width: 100%; padding: 0 14px; font: inherit; color: inherit; background: #17402f; border: 0; border-radius: 6px; cursor: pointer; }
+button:disabled { opacity: 0.4; cursor: default; }
+:focus-visible { outline: 2px solid #f3f7ef; outline-offset: 2px; }
+iframe { width: 100%; height: 100%; border: 0; display: block; background: #0d2b20; }
+</style>
+</head>
+<body>
+<header>
+  <h1 id="title"></h1>
+  <button id="previous"></button>
+  <select id="sequence"></select>
+  <button id="next"></button>
+</header>
+<iframe id="player" allow="fullscreen"></iframe>
+<script src="match.js"></script>
+<script>
+{
+const M = window.MATCH, $ = id => document.getElementById(id);
+const T = {
+  en: { previous: "Previous", next: "Next", sequence: "Sequence", n: (i, n) => `${i} of ${n}` },
+  fr: { previous: "Précédente", next: "Suivante", sequence: "Séquence", n: (i, n) => `${i} sur ${n}` },
+}[M.lang];
+document.documentElement.lang = M.lang;
+document.title = $("title").textContent = M.title;
+$("previous").textContent = T.previous;
+$("next").textContent = T.next;
+$("sequence").ariaLabel = T.sequence;
+M.sequences.forEach((s, i) => $("sequence").append(new Option(`${T.n(i + 1, M.sequences.length)} · ${s.title}`, i)));
+const open = i => {
+  $("sequence").value = i;
+  $("previous").disabled = i === 0;
+  $("next").disabled = i === M.sequences.length - 1;
+  $("player").title = M.sequences[i].title;
+  // Replaced, not navigated: the Back button should leave the page.
+  $("player").contentWindow.location.replace(new URL(`${M.sequences[i].folder}/index.html`, location.href));
+};
+$("sequence").onchange = e => open(+e.target.value);
+$("previous").onclick = () => open(+$("sequence").value - 1);
+$("next").onclick = () => open(+$("sequence").value + 1);
+open(0);
+}
+</script>
+</body>
+</html>

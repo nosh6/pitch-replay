@@ -22,7 +22,8 @@ class EmptyDetector:
 A mapper returns exactly one `FrameMapping` per window-relative frame. Never
 return a guessed H as usable. This fixed-camera example requires a known H
 mapping image pixels to pitch metres; it is unsuitable for a moving camera.
-Pass `mapper=FixedMapper(H)` in `ExtractConfig`. Reset all smoothing at cuts.
+Pass `mapper=FixedMapper(H)` in `ExtractConfig`. Give the mapper a `pitch`
+attribute (`pitch_replay.sports.Pitch`) for rugby; without one it means football. Reset all smoothing at cuts.
 
 ```python
 from pitch_replay.extract.calibration import FrameMapping

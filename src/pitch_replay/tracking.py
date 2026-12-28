@@ -10,6 +10,8 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
+from .sports import SPORTS, Pitch
+
 ROLES = ("home", "away", "referee", "ball", "unknown")
 FORMAT_VERSION = 1
 DEFAULT_TEAM_COLOURS = {"home": "#E63946", "away": "#2A6FDB"}
@@ -85,6 +87,16 @@ class MatchMeta:
     source_video: str | None = None
     video_start_s: float = 0.0
     home_attacks: str | None = None
+    sport: str = "football"  # files written before rugby support carry no sport
+    in_goal: float = 0.0
+
+    @property
+    def pitch(self) -> Pitch:
+        return Pitch(self.sport, self.pitch_length, self.pitch_width, self.in_goal)
+
+    @property
+    def playing_length(self) -> float:
+        return self.pitch.playing_length
 
 
 def validate_frames(frames: pd.DataFrame, meta: MatchMeta) -> pd.DataFrame:
@@ -96,6 +108,10 @@ def validate_frames(frames: pd.DataFrame, meta: MatchMeta) -> pd.DataFrame:
         raise TrackingFormatError("fps must be positive and n_frames nonnegative")
     if not all(np.isfinite(v) and v > 0 for v in (meta.pitch_length, meta.pitch_width)):
         raise TrackingFormatError("pitch dimensions must be positive")
+    if meta.sport not in SPORTS:
+        raise TrackingFormatError("sport must be one of " + ", ".join(SPORTS))
+    if not np.isfinite(meta.in_goal) or meta.in_goal < 0:
+        raise TrackingFormatError("in_goal must be finite and nonnegative")
     for segment in meta.segments:
         if segment.reason not in (None, "shot", "mapping"):
             raise TrackingFormatError("segment reason must be shot, mapping or null")
@@ -167,7 +183,7 @@ def validate_view(view: pd.DataFrame, meta: MatchMeta) -> pd.DataFrame:
                 not np.isfinite(a).all()
                 or (
                     np.abs(a)
-                    > [meta.pitch_length / 2 + 0.01, meta.pitch_width / 2 + 0.01]
+                    > [meta.playing_length / 2 + 0.01, meta.pitch_width / 2 + 0.01]
                 ).any()
             ):
                 raise ValueError("polygon coordinates outside pitch or nonfinite")
@@ -235,7 +251,7 @@ class Clip:
         if self.view is None:
             if self.meta.source_video is not None:
                 return None
-            l, w = self.meta.pitch_length / 2, self.meta.pitch_width / 2
+            l, w = self.meta.playing_length / 2, self.meta.pitch_width / 2
             return np.array([[-l, -w], [l, -w], [l, w], [-l, w]])
         polygon = self._view_index.get(frame)
         return None if polygon is None else np.asarray(polygon).reshape(-1, 2)

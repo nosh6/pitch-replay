@@ -6,6 +6,8 @@ import pandas as pd
 from sklearn.cluster import KMeans
 from ..tracking import DEFAULT_TEAM_COLOURS
 from .calibration import grass_mask
+from .kits import ROLE_CHANCES, ROLES
+from .light import light_gains, relight
 from .video import VideoReader
 
 
@@ -25,7 +27,8 @@ def track_colours(
         if rows is None:
             continue
         h, w = image.shape[:2]
-        for tid, r in rows:
+        gains = light_gains(image, [(r.x1, r.y1, r.x2, r.y2) for _, r in rows])
+        for (tid, r), gain in zip(rows, gains):
             bw, bh = r.x2 - r.x1, r.y2 - r.y1
             x1, x2 = max(0, int(r.x1 + 0.2 * bw)), min(w, int(np.ceil(r.x2 - 0.2 * bw)))
             y1, y2 = (
@@ -38,12 +41,17 @@ def track_colours(
             keep = grass_mask(crop) == 0
             if keep.sum() < 2:
                 continue
-            lab = cv2.cvtColor(crop.astype(np.float32) / 255, cv2.COLOR_BGR2LAB)
+            lab = cv2.cvtColor(
+                relight(crop, gain).astype(np.float32) / 255, cv2.COLOR_BGR2LAB
+            )
             samples[tid].append(np.median(lab[keep], axis=0))
     return pd.DataFrame(
         [(t, *np.median(s, axis=0)) for t, s in samples.items() if s],
         columns=["track_id", "L", "a", "b"],
     )
+
+
+KIT_HUE_LIMIT = 15.0  # Lab a/b distance
 
 
 def _hex(lab):
@@ -53,11 +61,28 @@ def _hex(lab):
     )
 
 
+def _roles_from_kits(result, colours, kits):
+    """Nearest known kit; a hue far from both belongs to an official."""
+    names = ["home", "away"]
+    known = np.array([kits[k] for k in names], float)
+    lab = colours[["L", "a", "b"]].to_numpy(float)
+    distance = np.linalg.norm(lab[:, None] - known[None], axis=2)
+    hue = np.linalg.norm(lab[:, None, 1:] - known[None, :, 1:], axis=2)
+    role = np.array(names, dtype=object)[distance.argmin(axis=1)]
+    role[hue.min(axis=1) > KIT_HUE_LIMIT] = "referee"
+    assigned = dict(zip(colours.track_id, role))
+    result["role"] = result.track_id.map(assigned).fillna("unknown")
+    return result, {f"{k}_colour": _hex(kits[k]) for k in names}
+
+
 def assign_roles(
     colours: pd.DataFrame,
     positions: pd.DataFrame,
     pitch_length: float = 105.0,
     pitch_width: float = 68.0,
+    sport: str = "football",
+    kits: dict | None = None,
+    chances: pd.DataFrame | None = None,
 ) -> tuple[pd.DataFrame, dict]:
     defaults = {
         "home_colour": DEFAULT_TEAM_COLOURS["home"],
@@ -79,6 +104,17 @@ def assign_roles(
         .drop_duplicates("track_id")
     )
     result = pd.DataFrame({"track_id": allowed, "role": "unknown"})
+    if chances is not None:
+        # Mean log-probability: one blurred crop cannot outvote clear ones.
+        names = chances[ROLE_CHANCES].clip(lower=0.02).apply(np.log)
+        best = names.groupby(chances.track_id).mean().to_numpy().argmax(axis=1)
+        assigned = dict(zip(np.unique(chances.track_id), np.array(ROLES)[best]))
+        result["role"] = result.track_id.map(assigned).fillna("unknown")
+        if kits is None:
+            return result, defaults
+        return result, {f"{k}_colour": _hex(kits[k]) for k in ("home", "away")}
+    if kits is not None:
+        return _roles_from_kits(result, c, kits)
     if len(allowed) < 6 or len(c) < 6:
         return result, defaults
     features = c[["L", "a", "b"]].to_numpy()
@@ -102,6 +138,18 @@ def assign_roles(
     threshold = np.maximum(15.0, 4 * spread)
     distances = np.linalg.norm(features[:, None, :] - centres[None, :, :], axis=2)
     outlier = pd.Series((distances > threshold[None, :]).all(axis=1), index=c.track_id)
+    if sport == "rugby":
+        # Packs blend shirts, shorts and shadow, which spreads lightness so far
+        # that a red official fits a dark team. Hue without lightness does not.
+        hue = features[:, 1:]
+        middle = np.array([np.median(hue[km.labels_ == i], axis=0) for i in range(2)])
+        off = np.linalg.norm(hue[:, None, :] - middle[None, :, :], axis=2)
+        usual = np.array([np.median(off[km.labels_ == i, i]) for i in range(2)])
+        outlier |= (off > np.maximum(15.0, 4 * usual)[None, :]).all(axis=1)
+        for i in range(2):
+            kit = features[(km.labels_ == i) & ~outlier.to_numpy()]
+            if len(kit):
+                centres[i] = np.median(kit, axis=0)
     # Prefer explicit timestamps; the pipeline supplies t. Otherwise fps may be in attrs.
     if "t" in positions:
         early = positions.loc[positions.t < positions.t.min() + 1]
@@ -144,6 +192,11 @@ def assign_roles(
         cls = classes.get(tid, "person")
         if cls == "referee":
             assigned[tid] = "referee"
+            continue
+        if sport == "rugby":
+            # No goalkeeper: a third kit is an official wherever they stand.
+            if outlier[tid]:
+                assigned[tid] = "referee"
             continue
         if cls == "goalkeeper" or outlier[tid]:
             x = med.loc[tid, "x"]

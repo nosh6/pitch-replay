@@ -18,6 +18,14 @@ Python 3.12 is tested. `uv run --extra extract` retains the optional runtime;
 
 ## Calibration
 
+Calibration is for rugby unless you pass `--sport football`; the file remembers
+its sport and extraction follows it. Rugby landmarks are line crossings and post
+bases: `left_22m_far` is the left 22 at the far touchline, `left_22m_15m_far` the
+same line at the dash 15 m in, `left_22m_15m_far_right` the right-hand end of that
+five-metre dash, `left_post_near` the foot of a post. Pass
+`--pitch-length`, `--pitch-width` or `--in-goal` if the ground is not
+100 × 70 m with 10 m in-goals; wrong dimensions distort every measurement.
+
 Click a landmark in the diagram, then its pixel in the image. The active
 landmark is highlighted. Tab and automatic advance skip aliases. Use points
 spread across the visible pitch: at least four must form a basis with no three
@@ -70,7 +78,11 @@ on each side of that window, discovers intervening cuts, and writes local frame
 numbers. It checks calibration/video FPS before segmentation or detection and
 reports both values on mismatch. No propagation or track identity crosses cuts.
 
-Optical flow uses grass features and excludes people boxes. Between anchors,
+Optical flow uses grass features and excludes people boxes. Chained over many
+frames it drifts, so from the first anchor of a shot onwards every frame is also
+aligned with the painted lines (`extract/lines.py`): the predicted markings move
+onto the thin bright ridges found within 12 pixels, and directions without a
+visible line keep the flow estimate. Too few lines leave the flow untouched. Between anchors,
 both estimates are compared at a grid of **visible image pixels on the pitch**;
 uncertainty is disagreement × `4t(1−t)` plus the larger anchor residual. The
 mapping blends over that area. Near an anchor (within 15% of the interval and
@@ -93,7 +105,29 @@ CLI options include `--detector-weights`, `--model-size`, `--resolution` and
 `--device auto|mps|cuda|cpu`. Auto prefers MPS, CUDA, then CPU. CPU extraction
 is slower than real time; timing depends on the machine and resolution.
 
-ByteTrack comes from MIT `supervision>=0.19,<0.31`: 0.19 introduced the parameter
+People are followed on the pitch, after calibration, not in the image. Each box
+gives a ground point in metres (hidden feet are guessed from the usual height)
+and a colour description. A track accepts the nearest box that a person could
+have reached, and never one that clearly wears another kit. Kits are learned
+from upright, clearly visible people, then recognised from the whole body, so
+that bent or kneeling players keep their team. Low-confidence boxes only extend
+a track while they stay still or bridge half a second; fragments up to eight
+seconds apart are joined when place and kit agree. It works at about 6 images a
+second as well as at full rate.
+
+With the optional `numbers` extra (`uv pip install -e ".[numbers]"`), numbers on
+players' backs are read six times a second by RapidOCR (Apache-2.0, weights in
+the package). A track that shows two numbers is cut, and pieces with the same
+kit and number are joined again if the player could have run from one to the
+other. Players less than 90 pixels tall are not read, and most backs are never
+turned to the camera, so many tracks keep no number. Without the extra, nothing
+is read; team-mates who disappear together, as in a scrum, then swap more often.
+Reading takes about 0.1 s per image on four cores. Colours are compared
+after correcting for the shade of a stand (`light.py`); a player who crosses the
+edge of the shade can still be taken for someone else.
+
+ByteTrack now only tells the calibration which pixels are people. It
+comes from MIT `supervision>=0.19,<0.31`: 0.19 introduced the parameter
 names used here; 0.31 removed ByteTrack. The lock resolves 0.28.0 because RF-DETR's
 `pyDeprecate<0.8` requirement excludes supervision 0.29/0.30. Tracking and detector
 tests cover the resolved API. `opencv-python>=4.10,<5` is the sole declared
@@ -133,6 +167,20 @@ participate in possession but do not have image boxes. Detection rates do not
 establish accuracy. For custom pitches, direct `select_ball` callers can set
 `dets.attrs['pitch_length']` and `['pitch_width']`; the pipeline supplies them.
 
+In rugby there is no goalkeeper: any third kit is an official. No spot is
+suppressed, because the ball often rests at rucks and place kicks. The default
+detector is not trained on rugby. Expect the ball to be missed in rucks and
+players to merge in mauls, scrums and tackles; ruck, pass and possession figures
+suffer first. Supply fine-tuned weights when you have them.
+
+Officials are recognised by hue, ignoring lightness, because shade and shorts
+spread the lightness of a pack. With the stock detector, a rugby ball sighting
+needs one frame at confidence 0.65 and drops anything under 0.3: knee straps,
+shirt crests and touch flags reached 0.62 on the match used for testing, loose
+balls 0.68 to 0.80. **A carried ball is normally not detected at all**, so
+possession and passes from the stock detector are incomplete. These thresholds
+come from two passages of a single match and may need adjusting for others.
+
 ## Caches, output and rendering
 
 Detections, mappings and torso samples have separate caches under `<out>/.cache`,
@@ -143,12 +191,13 @@ cache. The final report gives usable frames, people tracks, ball frames, the
 mean **finite** error and usable frames whose error is unknown. `report.json`
 also contains seconds per stage; it is diagnostic, not the tracking contract.
 
-The output is `match.json`, `frames.parquet`, `boxes.parquet`. Serialization
+The output is `match.json`, `frames.parquet`, `boxes.parquet`, `view.parquet`,
+`detections.parquet` and `mapping.parquet`. Serialization
 finishes in staging before any output replacement. Publication keeps backups
 outside disposable staging, restores them by rename on failure and retains
 backups if restoration fails. A later extract recovers interrupted backups.
 Caught errors and normal process exit preserve the last completed bundle.
-Three-file replacement is not atomic for concurrent readers or a hard process
+Multi-file replacement is not atomic for concurrent readers or a hard process
 kill; wait for extraction to finish. Source metadata records the local path
 and source time offset; `--video PATH` overrides a moved source for rendering.
 
@@ -171,9 +220,9 @@ with `--pitch-weights YOUR_WEIGHTS.pt`, or use `--detector ultralytics` and
 Both adapters lazily import `ultralytics` and explain `pip install ultralytics`
 and its AGPL-3.0 licence if missing. It is never in `pyproject.toml` or `uv.lock`.
 Check code, weights and data rights separately. Python callers can customise
-`keypoint_names` and `class_map` for model conventions.
+`keypoint_names` (rugby defaults to the order of `rugby_landmarks()`) and `class_map` for model conventions.
 
 Measurements cover visible tracks, not named players or full-match totals.
 Similar kits, people projecting inside the pitch, ball false positives, flow
-drift and mistaken fragment stitching remain limitations. Possession/pass
+drift where no line is visible, and swapped team-mates remain limitations. Possession/pass
 counts are rough heuristics. Check the overlay and add anchors when needed.

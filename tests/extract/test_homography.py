@@ -48,3 +48,21 @@ def test_collinear_points_raise(points):
 
 def test_project_unproject_round_trip():
     np.testing.assert_allclose(project(H, unproject(H, P)), P, atol=1e-4)
+
+
+def test_lens_round_trip_and_mapping_uses_it():
+    from pitch_replay.extract.calibration import FrameMapping
+    from pitch_replay.extract.homography import Lens
+
+    lens = Lens(-0.02, 1920, 1080)
+    pixels = np.array([[0.0, 0], [960, 540], [1900, 1000], [300, 900]])
+    ideal = lens.undistort(pixels)
+    np.testing.assert_allclose(lens.distort(ideal), pixels, atol=1e-6)
+    np.testing.assert_allclose(ideal[1], pixels[1])
+    assert np.linalg.norm(ideal[0] - pixels[0]) > 10
+    H = np.diag([0.1, 0.1, 1.0])
+    mapped = FrameMapping(H, 0.0, True, 0, lens).to_pitch(pixels)
+    np.testing.assert_allclose(mapped, ideal * 0.1)
+    np.testing.assert_allclose(
+        FrameMapping(H, 0.0, True).to_pitch(pixels), pixels * 0.1
+    )

@@ -2,10 +2,26 @@
 
 import numpy as np
 import pandas as pd
-from .homography import project
 from .calibration import FrameMapping
 
+# Measured on two passages of one broadcast match with the stock COCO detector:
+# loose balls peak at 0.68-0.80, while knee straps, shirt crests and touch flags
+# never exceed 0.62. A sighting needs one clear frame; the rest may be weaker.
+RUGBY_STOCK_PEAK = 0.65
+RUGBY_STOCK_FLOOR = 0.3
+
 BALL_COLUMNS = ["frame", "x", "y", "observed", "confidence"]
+
+
+def _clear_sightings(path, fps, bridge_s):
+    """Drop the parts of a path, split at long gaps, that never look like a ball."""
+    parts = []
+    for point in path:
+        if not parts or (point[0] - parts[-1][-1][0]) / fps > bridge_s + 1e-8:
+            parts.append([])
+        parts[-1].append(point)
+    clear = [part for part in parts if max(p[3] for p in part) >= RUGBY_STOCK_PEAK]
+    return [point for part in clear for point in part]
 
 
 def select_ball(
@@ -20,6 +36,10 @@ def select_ball(
     length = float(dets.attrs.get("pitch_length", 105.0))
     width = float(dets.attrs.get("pitch_width", 68.0))
     candidates = dets.loc[dets.cls.eq("ball")]
+    # Only the stock detector: other weights have their own confidence scale.
+    strict = dets.attrs.get("sport") == "rugby" and dets.attrs.get("stock_detector")
+    if strict:
+        candidates = candidates.loc[candidates.confidence >= RUGBY_STOCK_FLOOR]
     by_frame = {int(f): g for f, g in candidates.groupby("frame")}
     rows, spans, current, previous_sid = [], [], [], None
     for f, m in enumerate(mappings):
@@ -39,7 +59,7 @@ def select_ball(
             if g is None:
                 continue
             xy = np.column_stack(((g.x1 + g.x2) / 2, (g.y1 + g.y2) / 2))
-            pitch = project(mappings[f].H, xy)
+            pitch = mappings[f].to_pitch(xy)
             for (x, y), conf in zip(pitch, g.confidence):
                 if (
                     np.isfinite([x, y]).all()
@@ -50,7 +70,12 @@ def select_ball(
         if not points:
             continue
         arr = np.array(points)
-        spots = np.array([[-length / 2 + 11, 0], [0, 0], [length / 2 - 11, 0]])
+        # Rugby paints no spots to mistake for a ball, and its ball often rests.
+        spots = (
+            np.empty((0, 2))
+            if dets.attrs.get("sport") == "rugby"
+            else np.array([[-length / 2 + 11, 0], [0, 0], [length / 2 - 11, 0]])
+        )
         stationary = np.zeros(len(arr), bool)
         for i, p in enumerate(arr):
             dt = np.abs(arr[:, 0] - p[0]) / fps
@@ -64,7 +89,7 @@ def select_ball(
             )
         keep = np.ones(len(arr), bool)
         for i, p in enumerate(arr):
-            if np.linalg.norm(spots - p[1:3], axis=1).min() > 1.0:
+            if not (np.linalg.norm(spots - p[1:3], axis=1) <= 1.0).any():
                 continue
             dt = np.abs(arr[:, 0] - p[0]) / fps
             dist = np.linalg.norm(arr[:, 1:3] - p[1:3], axis=1)
@@ -103,6 +128,8 @@ def select_ball(
             path.append(points[idx])
             idx = prev[idx]
         path.reverse()
+        if strict:
+            path = _clear_sightings(path, fps, bridge_s)
         for i, (f, x, y, c) in enumerate(path):
             if i:
                 pf, px, py, _ = path[i - 1]

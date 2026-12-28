@@ -1,6 +1,7 @@
 """Optional video extraction. Importing this guard never imports video models."""
 
 import importlib.util
+import os
 
 
 class ExtractNotInstalled(RuntimeError):
@@ -27,3 +28,11 @@ def import_ultralytics():
             "ultralytics is AGPL-3.0, is not installed by pitch-replay; "
             "opt in with: pip install ultralytics"
         ) from exc
+
+
+def import_openvino():
+    """OpenVINO, without the usage report it sends to Intel when imported."""
+    os.environ.setdefault("OPENVINO_TELEMETRY_OPTOUT", "1")
+    import openvino
+
+    return openvino

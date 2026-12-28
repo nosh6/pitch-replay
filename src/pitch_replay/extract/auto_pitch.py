@@ -5,7 +5,8 @@ import numpy as np
 from . import import_ultralytics
 from .calibration import FrameMapping, pitch_grid
 from .homography import CalibrationError, fit_homography, unproject
-from .pitch_model import LANDMARKS
+from .pitch_model import pitch_landmarks
+from ..sports import DEFAULT_PITCHES, Pitch
 
 # Ordered by columns from left goal line to right goal line; top/far is -y.
 DEFAULT_KEYPOINT_NAMES = [
@@ -56,11 +57,17 @@ class KeypointModelMapper:
         keypoint_names: list[str] | None = None,
         min_confidence: float = 0.5,
         smooth_s: float = 0.4,
+        pitch: Pitch = DEFAULT_PITCHES["football"],
     ):
         self.model = import_ultralytics()(str(weights))
         self.weights, self.device = Path(weights), device
-        self.keypoint_names = keypoint_names or DEFAULT_KEYPOINT_NAMES
-        if set(self.keypoint_names) - LANDMARKS.keys():
+        self.pitch = pitch
+        self._table = pitch_landmarks(pitch)
+        # Rugby has no established keypoint order: use the landmark table's own.
+        self.keypoint_names = keypoint_names or (
+            list(self._table) if pitch.sport == "rugby" else DEFAULT_KEYPOINT_NAMES
+        )
+        if set(self.keypoint_names) - self._table.keys():
             raise CalibrationError("unknown model landmark names")
         self.min_confidence, self.smooth_s = min_confidence, smooth_s
 
@@ -71,7 +78,7 @@ class KeypointModelMapper:
         result = [
             FrameMapping(None, float("inf"), False) for _ in range(reader.info.n_frames)
         ]
-        grid = pitch_grid()
+        grid = pitch_grid(self.pitch.length, self.pitch.width)
         for sid, s in enumerate(segments):
             if not s.usable:
                 continue
@@ -91,7 +98,7 @@ class KeypointModelMapper:
                 try:
                     fit = fit_homography(
                         xy[good],
-                        np.array([LANDMARKS[n] for n in self.keypoint_names])[good],
+                        np.array([self._table[n] for n in self.keypoint_names])[good],
                     )
                     result[f] = FrameMapping(fit.H, fit.residual_m, True, sid)
                 except CalibrationError:

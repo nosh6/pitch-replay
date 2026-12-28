@@ -82,7 +82,7 @@ def test_demo_falls_back_when_network_unavailable(tmp_path, monkeypatch):
     monkeypatch.setattr(
         "pitch_replay.cli.import_open_data", Mock(side_effect=OSError("offline"))
     )
-    assert main(["demo", "--no-view", "-o", str(tmp_path)]) == 0
+    assert main(["demo", "--sport", "football", "--no-view", "-o", str(tmp_path)]) == 0
     assert load_clip(tmp_path).meta.source.startswith("Synthetic")
 
 
